@@ -88,11 +88,22 @@ CREATE TABLE settings (
     value TEXT NOT NULL
 );
 
+CREATE TABLE tag_edits (
+    id            INTEGER PRIMARY KEY,
+    track_id      INTEGER NOT NULL REFERENCES tracks(id),
+    edited_at     INTEGER NOT NULL,
+    fields_json   TEXT NOT NULL,
+    previous_json TEXT,
+    state         TEXT NOT NULL CHECK (state IN ('ok','failed')),
+    error         TEXT
+);
+
 CREATE INDEX tracks_artist_idx ON tracks(artist COLLATE NOCASE);
 CREATE INDEX tracks_album_idx  ON tracks(album COLLATE NOCASE);
 CREATE INDEX tracks_title_idx  ON tracks(title COLLATE NOCASE);
 CREATE INDEX playlist_entries_playlist_idx ON playlist_entries(playlist_id, position);
 CREATE INDEX queue_items_position_idx ON queue_items(position);
+CREATE INDEX tag_edits_track_idx ON tag_edits(track_id, edited_at);
 ```
 
 ## Invariants
@@ -106,6 +117,11 @@ CREATE INDEX queue_items_position_idx ON queue_items(position);
 - `queue_state.current_entry_id` may be null when the queue is empty.
 - `volume` is clamped to `0.0..=1.0`.
 - `missing` is set by scans and cleared when a file reappears.
+- A tag edit updates `tracks.updated_at` and `art_hash` only after the new file
+  has been written, verified, fsynced and renamed into place. The original
+  bytes are never modified in place.
+- `tag_edits` is an audit log, not an undo store. It records the requested fields
+  and the previous values as JSON; it does not keep a copy of the audio.
 
 ## Derived views
 

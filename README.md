@@ -28,8 +28,9 @@ state.
 Local files only. Scan, search, queue, play, playlists, export M3U8, spectrum
 visualizer. Nothing else in v1:
 
-No streaming, radio, podcasts, ripping, tag editing, DSP, EQ, crossfade,
-plugins, sync, remote control, or smart playlists.
+No streaming, radio, podcasts, ripping, DSP, EQ, crossfade, plugins, sync,
+remote control, or smart playlists. Tag editing covers the common text fields
+and the front cover only.
 
 ## Docs
 

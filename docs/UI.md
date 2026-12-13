@@ -120,7 +120,33 @@ Manual, outside the agent sandbox:
 6. Switch scale factor 1× → 2×: art stays sharp, not pixelated.
 7. A long album title does not overlap the art or push controls off-screen.
 
+## Tag editing dialog
+
+Bellatrix owns tag editing; Rigel shows tags read-only and can deep-link to
+Bellatrix.
+
+- Multi-select from the library table; the dialog header says
+  `Edit N tracks`.
+- Text fields: title, artist, album, album artist, track no, disc no, year,
+  genre.
+- Mixed values are shown as a distinct `Mixed` state, not as blank and not as
+  the first track's value. Typing sets the value for all selected tracks;
+  "Clear" explicitly removes it.
+- The dialog sends only fields the user changed. Untouched fields are omitted.
+- Front-cover preview is 160–200 px. Replace/remove actions show the new image
+  before applying; invalid or >20 MB images are rejected with a reason.
+- Apply runs off the UI thread with a progress indicator. Per-track failures
+  are listed with the file and reason; successful tracks refresh immediately.
+- No automatic file renaming or folder movement from the dialog.
+- Keyboard: Escape cancels, Enter applies when the form is valid; every field
+  has a visible label, not just a placeholder.
+
 ## Non-goals
+
+No full-window art backgrounds, parallax, animated covers, video covers, or
+per-track unique art for every track on a compilation. Album-level art is the
+unit. Tag editing does not rename or reorganize files, fetch online metadata,
+edit lyrics, apply tag presets, or undo past edits.
 
 No full-window art backgrounds, parallax, animated covers, video covers, or
 per-track unique art for every track on a compilation. Album-level art is the

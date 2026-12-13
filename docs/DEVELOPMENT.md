@@ -66,6 +66,11 @@ the change. Fix the cause; do not route around CI.
 - Album art: follow [UI.md](UI.md). Manual checks at 1280×800 and 1920×1080:
   now-playing minimums, album-tile minimums, no stretching, same-size fallback,
   no layout jump and sharpness at 2× scale.
+- Tag editing: round-trip text tags and front cover for each supported format;
+  mixed multi-edit keeps untouched fields; explicit clear; symlink/read-only/
+  missing file refusals; forced write failure leaves the original byte-for-byte
+  unchanged; audio stream checksum is unchanged after a successful edit; temp
+  files are cleaned up.
 
 ## Commits
 

@@ -4,8 +4,8 @@
 
 Sirius OS Audio is a local music suite: one headless Rust engine and two small
 clients. It plays local files, keeps a library, maintains a queue, manages
-persistent playlists and shows a spectrum visualizer. It does not stream, sync,
-rip, tag-edit or process audio beyond volume.
+persistent playlists, edits tags and a front cover, and shows a spectrum
+visualizer. It does not stream, sync, rip or process audio beyond volume.
 
 The two apps are deliberately split:
 
@@ -62,7 +62,50 @@ the existing Sirius OS names Vega, Lyra, Altair or Deneb.
 - List albums and artists; album art from embedded art or a folder image.
 - Album art is first-class, not a list-row afterthought: see
   [UI.md](UI.md) for minimum sizes, aspect handling and fallbacks.
+- Edit common tags and the front cover; see below.
 - Manual rescan and scan progress. No filesystem watcher in v1.
+
+### Tag editing
+
+Tag editing is a library feature, not a separate utility. It must never risk the
+audio file: the original is replaced only after the new file is written,
+verified and flushed.
+
+Editable fields:
+
+```text
+title, artist, album, album_artist, track_no, disc_no, year, genre
+front cover: keep, replace, remove
+```
+
+Scope and rules:
+
+- Supported write formats: FLAC, MP3 (ID3v2.4), OGG/Opus (Vorbis comments),
+  M4A/MP4. WAV remains read-only for tags in v1.
+- Edit up to 50 selected tracks in one request. Each track succeeds or fails
+  independently; the result lists failures per track.
+- Fields omitted from a request keep their value. An explicit `null` clears a
+  field. The UI must distinguish "mixed" from "empty" and require an explicit
+  change; it must never silently flatten mixed values.
+- Validation: no control characters, title/artist/album ≤ 1024 characters,
+  track/disc 0–9999, year 0–9999, genre ≤ 256 characters. Empty text becomes
+  `null`, not `""`.
+- Cover: JPEG or PNG, ≤ 20 MB, embedded as front cover. Do not upscale or
+  recompress silently. Replacing art updates the art cache and `art_hash`.
+- Atomic write: copy to a temp file in the same directory, write tags to the
+  temp, read them back to verify, fsync, then rename over the original. Preserve
+  permissions. On any failure, delete the temp and leave the original byte-for-
+  byte unchanged.
+- Refuse symlinks, non-regular files, missing files and read-only files. Check
+  free space before copying.
+- Serialize edits per track. A track that is currently playing may be edited:
+  playback continues from the open descriptor, and the DB/queue metadata refresh
+  after the rename.
+- No automatic file rename, folder reorganization, online metadata lookup, tag
+  presets, lyrics editing or undo in v1. Record the previous tag values in the
+  edit journal for audit; do not keep a copy of the audio.
+- After a successful edit, update the DB row (`updated_at`, `art_hash`) and emit
+  `library.changed` / `track.changed`.
 
 ### Album art
 
@@ -142,15 +185,20 @@ sirius-audio status [--json]
 sirius-audio devices
 sirius-audio queue add|remove|reorder|clear|list
 sirius-audio playlist list|create|rename|delete|add|remove|export
+sirius-audio tag show TRACK_ID
+sirius-audio tag set TRACK_ID [--title T] [--artist A] [--album B] [--clear FIELD] [--cover PATH|--remove-cover]
 sirius-audio daemon [--detach]
 ```
 
 ## Non-goals for v1
 
-No streaming services, internet radio, podcasts, ripping, CD lookup, tag
-editing, lyrics, DSP, EQ, crossfade, gapless, plugins, remote control,
-multi-room, mobile sync, cloud sync, smart playlists, auto-playlists, playlist
-import, folder watching, or video playback.
+No streaming services, internet radio, podcasts, ripping, CD lookup, lyrics,
+DSP, EQ, crossfade, gapless, plugins, remote control, multi-room, mobile sync,
+cloud sync, smart playlists, auto-playlists, playlist import, folder watching,
+or video playback.
+
+Tag editing explicitly excludes automatic file renaming/reorganization, online
+metadata lookup, tag presets, lyrics editing, undo and audio-file backups in v1.
 
 ## App UX
 
@@ -162,6 +210,7 @@ import, folder watching, or video playback.
 - Output-device picker.
 - Compact visualizer meter.
 - MPRIS/media keys; remembers window size.
+- Tags are read-only here; tag and cover editing belong to Bellatrix.
 - No library browser and no full playlist editor; those belong to Bellatrix.
 
 ### Bellatrix (egui)
@@ -172,6 +221,8 @@ import, folder watching, or video playback.
 - Queue panel: reorder/remove; save as playlist.
 - Playlist editor: create/rename/delete, drag tracks in, reorder, remove,
   export dialog.
+- Multi-select tag editor: text fields, mixed-value handling, explicit clear,
+  front-cover replace/remove, per-track results.
 - Now-playing side panel with 220–300 px art.
 - Visualizer view; art is optional and never a full-window background.
 - No MPRIS registration; no transport ownership beyond commands.
@@ -204,16 +255,22 @@ The MVP is complete when all of these are true:
    pixels (180 in the narrow layout) and Bellatrix's is at least 220; album
    tiles are at least 160; no art is stretched, and missing art produces a
    same-size generated fallback with no layout jump.
+10. Editing a FLAC's title/artist and front cover is visible in another player,
+    the audio stream is unchanged, and the DB reflects the new values.
+11. A forced write failure (read-only file, invalid image, full disk) leaves the
+    original file byte-for-byte unchanged and reports the failure per track.
+12. Editing multiple tracks with mixed tags keeps untouched fields and clears
+    only explicitly cleared fields.
 
 ## Milestones
 
 | # | Deliverable | Exit criterion |
 | --- | --- | --- |
 | 0 | Contracts | SPEC, PROTOCOL, SCHEMA, DEVELOPMENT, PACKAGING reviewed |
-| 1 | Engine core + CLI | scan/search/queue/playlist commands work with a null sink; tests pass |
+| 1 | Engine core + CLI | scan/search/queue/playlist/tag commands work with a null sink; tests pass |
 | 2 | Real playback | symphonia + cpal; position/seek/volume; manual audio test |
 | 3 | Rigel | GTK transport, queue drawer, MPRIS, playlist load/save |
-| 4 | Bellatrix | library table, queue editor, playlist CRUD + export, visualizer |
+| 4 | Bellatrix | library table, tag editor, queue editor, playlist CRUD + export, visualizer |
 | 5 | Packaging | both AppImages built in CI, published to `latest`, verified from artifact |
 
 ## Constraints

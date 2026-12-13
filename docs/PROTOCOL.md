@@ -49,10 +49,54 @@ guessing. Unknown methods return `-32601`.
 | `library.artists` | `{query?, limit?, offset?}` | `{artists:[Artist], total}` |
 | `library.track` | `{track_id}` | `{track:Track}` |
 | `library.art` | `{track_id?, album_id?, size?}` | `{mime, bytes_base64}` or `{path}` |
+| `library.update_tags` | `{track_ids, fields, cover?}` | `{updated:[id], failed:[{track_id,code,message}]}` |
 
 `Track` includes `id, path, title, artist, album, album_artist, track_no,
 disc_no, duration_ms, format, sample_rate, channels, bitrate, missing, art_id`.
 Paths are absolute and canonical.
+
+### Tag editing
+
+`library.update_tags` edits the tags and/or front cover of up to **50** tracks:
+
+```json
+{
+  "track_ids": [7, 8],
+  "fields": {
+    "album": "Selected Ambient Works",
+    "genre": "ambient",
+    "year": null
+  },
+  "cover": {"action": "set", "path": "/home/me/covers/saw.jpg"}
+}
+```
+
+Rules:
+
+- **Omitted field = keep.** Explicit `null` = clear. Empty strings are rejected;
+  clients send `null` to clear.
+- `cover` is optional. `action` is `keep` (default), `set` (requires a JPEG/PNG
+  path ≤ 20 MB) or `remove`.
+- Editable fields: `title, artist, album, album_artist, track_no, disc_no,
+  year, genre`. Unknown fields are rejected with `-32602`.
+- Each track is independent. A failure for one does not roll back the others;
+  the result lists `failed` entries.
+- The original file is replaced only after a temp copy has been tagged,
+  verified, flushed and fsynced. On failure the original is unchanged.
+- Symlinks, non-regular files, missing files and read-only files are refused.
+- WAV tag writing is unsupported in v1 (`unsupported_format`); it can still be
+  read.
+- A successful edit updates the track row and `art_hash`, then emits
+  `library.changed {track_ids}` and `track.changed {track_id}`.
+- The call is synchronous. Clients should run it off the UI thread and show a
+  progress indicator; a 50-track request may take seconds.
+
+Failure codes in `failed[].code`:
+
+```text
+not_found, unsupported_format, permission_denied, symlink,
+invalid_tag, image_too_large, no_space, write_failed, verify_failed
+```
 
 ### queue
 
@@ -134,6 +178,8 @@ array of normalized floats, default 64.
 ```json
 {"jsonrpc":"2.0","method":"player.state","params":{"state":"playing","track":{"id":7,"title":"..."},"position_ms":0,"volume":0.8}}
 {"jsonrpc":"2.0","method":"player.position","params":{"position_ms":12345,"duration_ms":240000}}
+{"jsonrpc":"2.0","method":"library.changed","params":{"track_ids":[7,8]}}
+{"jsonrpc":"2.0","method":"track.changed","params":{"track_id":7}}
 {"jsonrpc":"2.0","method":"queue.changed","params":{"revision":12}}
 {"jsonrpc":"2.0","method":"library.scan","params":{"scan_id":3,"state":"running","files_seen":100,"tracks_added":80}}
 {"jsonrpc":"2.0","method":"playlist.changed","params":{"id":4,"revision":2}}

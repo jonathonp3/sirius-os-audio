@@ -6,9 +6,9 @@ Read [docs/SPEC.md](docs/SPEC.md), [docs/PROTOCOL.md](docs/PROTOCOL.md),
 
 ## Hard rules
 
-1. **Build only what the spec says.** No streaming, DSP, tag editing, sync,
-   plugins or smart playlists. If a feature is not in `docs/SPEC.md`, ask
-   before adding it.
+1. **Build only what the spec says.** No streaming, DSP, sync, plugins or smart
+   playlists. Tag editing is limited to the fields and rules in `docs/SPEC.md`.
+   If a feature is not there, ask before adding it.
 
 2. **Album art is a first-class layout element.** Follow `docs/UI.md`:
    minimum 240 px in Rigel's now playing, 220 px in Bellatrix, 160 px album
@@ -45,6 +45,11 @@ Read [docs/SPEC.md](docs/SPEC.md), [docs/PROTOCOL.md](docs/PROTOCOL.md),
 
 11. **Report unverified work as unverified.** The agent sandbox has no audio
     device and no display; passing compile checks do not prove playback or UI.
+
+12. **Tag writes are atomic.** Copy to a temp file in the same directory, write
+    tags, verify by reading back, fsync, then rename. Never edit an audio file
+    in place, never rename/reorganize files, and test the failure path. The
+    original must stay byte-for-byte unchanged when a write fails.
 
 ## Where code goes
 
