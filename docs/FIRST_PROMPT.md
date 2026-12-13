@@ -16,6 +16,10 @@ writing can be separate branches.
 ```text
 You are bootstrapping the Sirius OS Audio repository in the current workspace.
 
+Before editing, run `pwd` and `head -5 README.md`. The README must say
+"Sirius OS Audio". If it says "Sober Shader Manager" or anything else, stop and
+report "wrong workspace" without creating or changing files.
+
 Read first: README.md, AGENTS.md, docs/SPEC.md, docs/PROTOCOL.md,
 docs/SCHEMA.md, docs/DEVELOPMENT.md.
 
@@ -77,6 +81,10 @@ If a fresh chat still reports `prompt exceeds the local budget`, use this
 compact version. It is the same milestone with less prose.
 
 ```text
+Before editing, run `pwd` and `head -5 README.md`. The README must say
+"Sirius OS Audio". If it says "Sober Shader Manager" or anything else, stop and
+report "wrong workspace" without creating or changing files.
+
 Read README.md, AGENTS.md, docs/SPEC.md, docs/PROTOCOL.md, docs/SCHEMA.md,
 docs/DEVELOPMENT.md.
 
@@ -125,7 +133,7 @@ cat > /tmp/sirius-audio-first-prompt.md <<'EOF'
 EOF
 
 sirius-runner \
-  --repo ~/sirius-os-audio \
+  --repo "$HOME/sirius-os-audio" \
   --task engine-bootstrap \
   --test "cargo test --workspace" \
   --push --pr \
