@@ -71,6 +71,40 @@ Commit your work on the current agent branch. Do not push; the runner publishes.
 Report files created, commands run, test results and anything deferred.
 ```
 
+## Short prompt for an 8k slot
+
+If a fresh chat still reports `prompt exceeds the local budget`, use this
+compact version. It is the same milestone with less prose.
+
+```text
+Read README.md, AGENTS.md, docs/SPEC.md, docs/PROTOCOL.md, docs/SCHEMA.md,
+docs/DEVELOPMENT.md.
+
+Milestone 1A: bootstrap the Rust workspace only. No scan, playback, queue
+logic, playlists, export, tag writing, GUI or AppImages.
+
+Create:
+1. Workspace: crates/protocol (sirius-audio-protocol), crates/engine
+   (sirius-audio-engine, lib + bin sirius-audio).
+2. Protocol: serde JSON-RPC request/response/error/event types; system.hello,
+   library.scan/status/search/track, queue.get/add/remove/reorder,
+   playlist.list/get/create/add/remove/export, player.state/volume; round-trip
+   tests.
+3. Engine: paths; rusqlite (bundled) migrations for every table/index/view in
+   SCHEMA; open/migrate/schema version + temp-DB test; NullSink trait/fake;
+   shared error.
+4. CLI: --version, daemon --help, db migrate --path.
+5. Checks: cargo fmt --check; cargo clippy --workspace --all-targets -- -D
+   warnings; cargo test --workspace; cargo build --release --locked -p
+   sirius-audio.
+Dependencies only: serde, serde_json, clap, rusqlite(bundled), anyhow,
+thiserror, tempfile(dev).
+Stop and report doc conflicts; don't invent. Commit on the branch; don't push.
+```
+
+Start a new chat for this. Do not paste old logs or resume a previous session:
+the budget is per request, and old history counts against it.
+
 ## Run it through the runner
 
 ```bash
