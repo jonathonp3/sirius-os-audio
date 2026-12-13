@@ -1,0 +1,58 @@
+# Agent rules
+
+Read [docs/SPEC.md](docs/SPEC.md), [docs/PROTOCOL.md](docs/PROTOCOL.md),
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and
+[docs/PACKAGING.md](docs/PACKAGING.md) before changing code.
+
+## Hard rules
+
+1. **Build only what the spec says.** No streaming, DSP, tag editing, sync,
+   plugins or smart playlists. If a feature is not in `docs/SPEC.md`, ask
+   before adding it.
+
+2. **The engine owns state and audio.** Apps are protocol clients. Do not
+   duplicate library, queue or playback state in a UI, and do not open the
+   audio device from an app.
+
+3. **Do not build AppImages locally.** Packaging scripts are CI-only. Local
+   `cargo build`, `cargo test`, `cargo fmt` and `cargo clippy` are fine.
+
+4. **Do not copy anything into `~/.local/appimages/`.** Gearlever tracks the
+   file, version, zsync data and desktop entry together. Replacing the file
+   behind its back breaks updates.
+
+5. **Never push `main`.** Work on an `agent/<task>` branch. The supported
+   publisher is `sirius-runner --push --pr`, which validates first and opens a
+   draft PR. A human merges.
+
+6. **Never force-push, rewrite shared history, merge, tag, or delete branches.**
+
+7. **Do not commit build output or secrets.** `target/`, AppImages, model
+   files, logs, tokens and local paths do not belong in the repository.
+
+8. **Tests are the gate.** A change is not done because it compiles. Run
+   `cargo test --workspace`; audio tests use the null sink; GUI changes need a
+   manual run outside the sandbox.
+
+9. **Bump the app version for shippable changes.** Docs-only changes do not
+   need a bump. Bump the app that changed, update its metainfo release entry,
+   and regenerate `Cargo.lock`.
+
+10. **Report unverified work as unverified.** The agent sandbox has no audio
+    device and no display; passing compile checks do not prove playback or UI.
+
+## Where code goes
+
+- Shared protocol types: `crates/protocol`
+- Library, queue, playback, playlists, FUSE/FFT: `crates/engine`
+- GTK player only: `apps/rigel`
+- egui library/queue/visualizer only: `apps/bellatrix`
+- Packaging and metadata: `packaging/` and each app's `packaging/`
+
+## Playlist rules
+
+Playlists are persistent and engine-owned. Support create, rename, delete,
+add tracks, remove tracks, reorder, and export to M3U8. Export preserves order,
+uses relative paths by default, fails on missing files unless
+`--skip-missing` is passed, and never overwrites unless `--force` is set. Do not
+implement import, smart playlists or cloud sync.

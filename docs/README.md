@@ -1,0 +1,25 @@
+# Sirius OS Audio documentation
+
+Start with the specification, then the protocol and schema before writing code.
+
+| Doc | Purpose |
+| --- | --- |
+| [SPEC.md](SPEC.md) | Product scope, two apps, features, playlist rules, acceptance criteria |
+| [PROTOCOL.md](PROTOCOL.md) | JSON-RPC methods, events, errors, playlist export contract |
+| [SCHEMA.md](SCHEMA.md) | SQLite tables, invariants, migrations |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | Layout, tests, commits, branches, push/PR rules |
+| [PACKAGING.md](PACKAGING.md) | AppImage build and release rules |
+
+## Fixed decisions
+
+- Repo: `sirius-os-audio`.
+- Engine: headless `sirius-audio` daemon + CLI, JSON-RPC over a Unix socket.
+- **Rigel**: GTK4 + libadwaita player.
+- **Bellatrix**: Rust GUI (`egui`/`eframe`) library, queue and visualizer.
+- Playlists: create, rename, delete, add/remove/reorder tracks, export M3U8.
+- Distribution: AppImage only, built in CI, published to `latest`.
+
+## What to build first
+
+Engine core with a null sink: scan, SQLite, queue, playlists, M3U8 export,
+protocol and CLI. Then Rigel, then Bellatrix. Do not start with UI.

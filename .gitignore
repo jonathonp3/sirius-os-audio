@@ -1,0 +1,7 @@
+/target/
+**/*.AppImage
+**/*.AppImage.zsync
+**/*.AppImage.sha256
+/dist/
+*.log
+.DS_Store
