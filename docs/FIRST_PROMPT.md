@@ -121,6 +121,14 @@ lowering the output reservation makes room for the prompt. Raising
 larger budget, run the host with `HARNESS_LLAMA_PARALLEL=2` (about 16k per
 slot) and restart the model.
 
+## A stale plan is not completed work
+
+If a session reports an active plan with only `plan_created` in
+`tasks.jsonl` and an empty `reports/` directory, nothing ran. Do not confirm it
+as completed and do not ask for reports that do not exist. Start a **new
+session** and abandon the old plan. The repo should still have no `Cargo.toml`
+and no agent branch.
+
 ## If you insist on orchestrator mode
 
 Bootstrap is a single-agent task. Orchestrator overhead plus the 8k slot makes it
