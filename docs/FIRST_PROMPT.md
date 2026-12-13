@@ -1,5 +1,9 @@
 # First prompt: engine bootstrap
 
+**This file is for you, the human.** Do not tell the agent to read
+`docs/FIRST_PROMPT.md`; it will consume most of an 8k slot. Paste only the task
+block into a fresh chat.
+
 Do not start with the full engine and both apps. The first task creates the
 workspace, shared protocol types, database migrations and a compiling CLI. That
 is enough to prove the build and contracts, and it avoids a local agent
@@ -141,12 +145,16 @@ this wrapper:
 Create exactly one plan. Then spawn exactly one subagent with role reasoning
 and max_turns 40, with this task:
 
-"Read AGENTS.md, README.md, docs/SPEC.md, docs/PROTOCOL.md, docs/SCHEMA.md and
-docs/DEVELOPMENT.md. Implement Milestone 1A exactly as described in the
-'Short prompt for an 8k slot' section of docs/FIRST_PROMPT.md. Do not implement
-scan, playback, queue logic, playlists, export, tag writing, GUI or AppImages.
-Commit your work on your child branch and report the files, commands and test
-results. Do not push."
+"Bootstrap Sirius OS Audio in the current repo. Read README.md, AGENTS.md and
+the docs/ contracts. Create only the Rust workspace: crates/protocol with serde
+JSON-RPC types and tests; crates/engine with paths, rusqlite bundled migrations
+for every table/index/view in docs/SCHEMA.md, open/migrate/schema-version tests,
+a NullSink trait/fake and a shared error type; the sirius-audio CLI with
+--version, daemon --help and db migrate --path. Run fmt, clippy -D warnings,
+cargo test --workspace and cargo build --release --locked -p sirius-audio.
+Do not implement scanning, playback, queue logic, playlists, export, tag
+writing, GUI or AppImages. Commit on your child branch and report files,
+commands and test results. Do not push. Do not read docs/FIRST_PROMPT.md."
 
 Do not write files yourself. After the child returns, call merge_child with its
 branch, then call run_tests, then report. Do not create a second plan. If the
