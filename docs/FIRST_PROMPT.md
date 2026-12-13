@@ -105,6 +105,14 @@ Stop and report doc conflicts; don't invent. Commit on the branch; don't push.
 Start a new chat for this. Do not paste old logs or resume a previous session:
 the budget is per request, and old history counts against it.
 
+If the prompt is still just over the budget, add `--max-tokens 1024` to the
+Altair flags. The prompt budget is `slot context - max_tokens - safety`, so
+lowering the output reservation makes room for the prompt. Raising
+`--context-limit` above the server's per-slot context does not help; on a
+32768-token server with 3 slots each slot is about 10900 tokens. To get a
+larger budget, run the host with `HARNESS_LLAMA_PARALLEL=2` (about 16k per
+slot) and restart the model.
+
 ## Run it through the runner
 
 ```bash
@@ -125,6 +133,7 @@ sirius-runner \
   -- altair \
        --registry ~/.config/altair/registry.json \
        --profile local-qwen4 --yes --temperature 0 --workspace . \
+       --max-tokens 1536 \
        run "$(cat /tmp/sirius-audio-first-prompt.md)" \
        --allow-write --allow-shell --max-steps 30
 ```
