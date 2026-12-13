@@ -121,6 +121,30 @@ lowering the output reservation makes room for the prompt. Raising
 larger budget, run the host with `HARNESS_LLAMA_PARALLEL=2` (about 16k per
 slot) and restart the model.
 
+## If you insist on orchestrator mode
+
+Bootstrap is a single-agent task. Orchestrator overhead plus the 8k slot makes it
+worse, and the orchestrator cannot implement files itself. Use chat mode.
+
+If you must use the orchestrator, do not paste the bare bootstrap prompt. Use
+this wrapper:
+
+```text
+Create exactly one plan. Then spawn exactly one subagent with role reasoning
+and max_turns 40, with this task:
+
+"Read AGENTS.md, README.md, docs/SPEC.md, docs/PROTOCOL.md, docs/SCHEMA.md and
+docs/DEVELOPMENT.md. Implement Milestone 1A exactly as described in the
+'Short prompt for an 8k slot' section of docs/FIRST_PROMPT.md. Do not implement
+scan, playback, queue logic, playlists, export, tag writing, GUI or AppImages.
+Commit your work on your child branch and report the files, commands and test
+results. Do not push."
+
+Do not write files yourself. After the child returns, call merge_child with its
+branch, then call run_tests, then report. Do not create a second plan. If the
+child is blocked, call ask_user instead of guessing.
+```
+
 ## Run it through the runner
 
 ```bash
