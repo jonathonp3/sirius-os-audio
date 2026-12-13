@@ -10,35 +10,40 @@ Read [docs/SPEC.md](docs/SPEC.md), [docs/PROTOCOL.md](docs/PROTOCOL.md),
    plugins or smart playlists. If a feature is not in `docs/SPEC.md`, ask
    before adding it.
 
-2. **The engine owns state and audio.** Apps are protocol clients. Do not
+2. **Album art is a first-class layout element.** Follow `docs/UI.md`:
+   minimum 240 px in Rigel's now playing, 220 px in Bellatrix, 160 px album
+   tiles, cover-crop, no stretching, same-size generated fallback. Never ship a
+   48 px now-playing image.
+
+3. **The engine owns state and audio.** Apps are protocol clients. Do not
    duplicate library, queue or playback state in a UI, and do not open the
    audio device from an app.
 
-3. **Do not build AppImages locally.** Packaging scripts are CI-only. Local
+4. **Do not build AppImages locally.** Packaging scripts are CI-only. Local
    `cargo build`, `cargo test`, `cargo fmt` and `cargo clippy` are fine.
 
-4. **Do not copy anything into `~/.local/appimages/`.** Gearlever tracks the
+5. **Do not copy anything into `~/.local/appimages/`.** Gearlever tracks the
    file, version, zsync data and desktop entry together. Replacing the file
    behind its back breaks updates.
 
-5. **Never push `main`.** Work on an `agent/<task>` branch. The supported
+6. **Never push `main`.** Work on an `agent/<task>` branch. The supported
    publisher is `sirius-runner --push --pr`, which validates first and opens a
    draft PR. A human merges.
 
-6. **Never force-push, rewrite shared history, merge, tag, or delete branches.**
+7. **Never force-push, rewrite shared history, merge, tag, or delete branches.**
 
-7. **Do not commit build output or secrets.** `target/`, AppImages, model
+8. **Do not commit build output or secrets.** `target/`, AppImages, model
    files, logs, tokens and local paths do not belong in the repository.
 
-8. **Tests are the gate.** A change is not done because it compiles. Run
+9. **Tests are the gate.** A change is not done because it compiles. Run
    `cargo test --workspace`; audio tests use the null sink; GUI changes need a
    manual run outside the sandbox.
 
-9. **Bump the app version for shippable changes.** Docs-only changes do not
+10. **Bump the app version for shippable changes.** Docs-only changes do not
    need a bump. Bump the app that changed, update its metainfo release entry,
    and regenerate `Cargo.lock`.
 
-10. **Report unverified work as unverified.** The agent sandbox has no audio
+11. **Report unverified work as unverified.** The agent sandbox has no audio
     device and no display; passing compile checks do not prove playback or UI.
 
 ## Where code goes

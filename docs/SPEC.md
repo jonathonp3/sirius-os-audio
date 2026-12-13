@@ -60,7 +60,36 @@ the existing Sirius OS names Vega, Lyra, Altair or Deneb.
 - Store an absolute canonical path, size and mtime; detect missing files.
 - Search by title, artist, album and path.
 - List albums and artists; album art from embedded art or a folder image.
+- Album art is first-class, not a list-row afterthought: see
+  [UI.md](UI.md) for minimum sizes, aspect handling and fallbacks.
 - Manual rescan and scan progress. No filesystem watcher in v1.
+
+### Album art
+
+Rhythmbox's failure mode is a small fixed thumbnail treated as decoration. In
+this suite, art is a primary layout element with a minimum size, a maximum size
+and a real fallback.
+
+- Source priority: embedded front cover, then `cover.*`, `folder.*`, `front.*`
+  or `album.*` in the track's folder.
+- Square cover-crop; never stretch or distort. Do not upscale beyond the source
+  resolution; center the native-size image on a neutral surface instead.
+- Generated fallback when no art exists: deterministic color + album/artist
+  initials, rendered at the same size as real art. No generic tiny icon.
+- Loading placeholder occupies the same box, so the layout does not jump.
+- Target sizes are defined in [UI.md](UI.md); the important minimums are:
+
+  | Surface | Minimum | Target | Maximum |
+  | --- | ---: | ---: | ---: |
+  | Rigel now playing (desktop) | 240 px | 280 px | 320 px |
+  | Rigel now playing (narrow) | 180 px | 200 px | 240 px |
+  | Bellatrix now playing / album header | 220 px | 260 px | 300 px |
+  | Bellatrix album grid tile | 160 px | 180 px | 200 px |
+  | Table/list rows (thumbnails only) | 40 px | 44 px | 48 px |
+
+- Art may occupy at most ~35% of the window width; it must never push transport
+  controls off-screen.
+- Render at `logical_size × scale_factor`; cache textures by art hash and size.
 
 ### Playback and queue
 
@@ -127,7 +156,8 @@ import, folder watching, or video playback.
 
 ### Rigel (GTK4 player)
 
-- Header: now playing, play/pause, previous/next, seek, volume.
+- Header: large now-playing art (240–320 px), title/artist, play/pause,
+  previous/next, seek, volume.
 - Queue drawer: reorder/remove, save queue as playlist, load playlist.
 - Output-device picker.
 - Compact visualizer meter.
@@ -137,11 +167,13 @@ import, folder watching, or video playback.
 ### Bellatrix (egui)
 
 - Left sidebar: Library, Albums, Artists, Playlists.
-- Main table: search/filter/sort; double-click to play; context menu to queue.
+- Album grid with 160–200 px art tiles, then a table view:
+  search/filter/sort; double-click to play; context menu to queue.
 - Queue panel: reorder/remove; save as playlist.
 - Playlist editor: create/rename/delete, drag tracks in, reorder, remove,
   export dialog.
-- Visualizer view.
+- Now-playing side panel with 220–300 px art.
+- Visualizer view; art is optional and never a full-window background.
 - No MPRIS registration; no transport ownership beyond commands.
 
 ## Persistence
@@ -168,6 +200,10 @@ The MVP is complete when all of these are true:
 7. The visualizer moves while audio plays and stops when paused.
 8. `cargo test --workspace` passes; the AppImages are built only by CI and
    published to `latest` with zsync and checksums.
+9. At 1280×800 and 1920×1080, Rigel's now-playing art is at least 240 logical
+   pixels (180 in the narrow layout) and Bellatrix's is at least 220; album
+   tiles are at least 160; no art is stretched, and missing art produces a
+   same-size generated fallback with no layout jump.
 
 ## Milestones
 

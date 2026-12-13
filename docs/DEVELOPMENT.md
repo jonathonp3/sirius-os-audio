@@ -63,6 +63,9 @@ the change. Fix the cause; do not route around CI.
   or UI verification.
 - M3U8: test relative paths, absolute paths, missing files, skip-missing,
   overwrite refusal, empty playlists and non-ASCII filenames.
+- Album art: follow [UI.md](UI.md). Manual checks at 1280×800 and 1920×1080:
+  now-playing minimums, album-tile minimums, no stretching, same-size fallback,
+  no layout jump and sharpness at 2× scale.
 
 ## Commits
 

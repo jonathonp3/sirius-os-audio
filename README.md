@@ -35,6 +35,7 @@ plugins, sync, remote control, or smart playlists.
 
 - [Product and engineering specification](docs/SPEC.md)
 - [Engine protocol](docs/PROTOCOL.md)
+- [UI and album art rules](docs/UI.md)
 - [Database schema](docs/SCHEMA.md)
 - [Development, commit and push rules](docs/DEVELOPMENT.md)
 - [AppImage packaging and release rules](docs/PACKAGING.md)
