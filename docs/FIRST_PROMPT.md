@@ -134,6 +134,9 @@ EOF
 
 sirius-runner \
   --repo "$HOME/sirius-os-audio" \
+  --require-file docs/SPEC.md \
+  --require-file docs/PROTOCOL.md \
+  --require-text "Sirius OS Audio" \
   --task engine-bootstrap \
   --test "cargo test --workspace" \
   --push --pr \
@@ -146,6 +149,10 @@ sirius-runner \
 ```
 
 Drop `--push --pr` for a local-only run. A failed validation pushes nothing.
+
+The `--require-file` / `--require-text` flags are a hard preflight. If they
+fail, the runner is pointed at the wrong checkout or app workspace; do not
+remove them to make the run start.
 
 ## What success looks like
 
