@@ -133,9 +133,8 @@ sirius-runner \
   -- altair \
        --registry ~/.config/altair/registry.json \
        --profile local-qwen4 --yes --temperature 0 --workspace . \
-       --max-tokens 1536 \
        run "$(cat /tmp/sirius-audio-first-prompt.md)" \
-       --allow-write --allow-shell --max-steps 30
+       --max-tokens 1536 --allow-write --allow-shell --max-steps 30
 ```
 
 Drop `--push --pr` for a local-only run. A failed validation pushes nothing.
