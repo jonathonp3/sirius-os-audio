@@ -291,6 +291,49 @@ fn decode_aac(path: &Path, offset_ms: i64) -> Result<SamplesBuffer<i16>> {
     Ok(SamplesBuffer::new(channels, sample_rate, samples))
 }
 
+fn resample_source(
+    source: Box<dyn Source<Item = i16> + Send>,
+    target_rate: u32,
+    target_channels: u16,
+) -> SamplesBuffer<i16> {
+    let source_rate = source.sample_rate().max(1);
+    let source_channels = source.channels().max(1) as usize;
+    let target_channels = target_channels.max(1) as usize;
+    let samples: Vec<i16> = source.collect();
+    let frames = samples.len() / source_channels;
+    if frames == 0 {
+        return SamplesBuffer::new(target_channels as u16, target_rate, Vec::new());
+    }
+    let ratio = source_rate as f64 / target_rate as f64;
+    let output_frames = (frames as f64 / ratio).round().max(1.0) as usize;
+    let mut output = Vec::with_capacity(output_frames * target_channels);
+    let frame = |index: usize| -> &[i16] {
+        let start = index.min(frames - 1) * source_channels;
+        &samples[start..start + source_channels]
+    };
+    for output_index in 0..output_frames {
+        let position = output_index as f64 * ratio;
+        let index = position.floor() as usize;
+        let fraction = position - index as f64;
+        let current = frame(index);
+        let next = frame(index + 1);
+        for channel in 0..target_channels {
+            let sample = |frame: &[i16]| -> f64 {
+                if source_channels == 1 {
+                    frame[0] as f64
+                } else if target_channels == 1 {
+                    frame.iter().map(|sample| *sample as f64).sum::<f64>() / source_channels as f64
+                } else {
+                    frame[channel.min(source_channels - 1)] as f64
+                }
+            };
+            let value = sample(current) * (1.0 - fraction) + sample(next) * fraction;
+            output.push(value.clamp(i16::MIN as f64, i16::MAX as f64) as i16);
+        }
+    }
+    SamplesBuffer::new(target_channels as u16, target_rate, output)
+}
+
 impl PlaybackEngine {
     pub fn new() -> Self {
         let (stream, handle) = match OutputStream::try_default() {
@@ -411,6 +454,22 @@ impl PlaybackEngine {
                 source,
                 duration_ms: track.duration_ms,
             });
+        }
+        if let Some(first_source) = starts.front() {
+            let target_rate = first_source.source.sample_rate().max(1);
+            let target_channels = first_source.source.channels().max(1);
+            let mut normalized = VecDeque::with_capacity(starts.len());
+            for (index, mut start) in starts.into_iter().enumerate() {
+                if index > 0
+                    && (start.source.sample_rate() != target_rate
+                        || start.source.channels() != target_channels)
+                {
+                    start.source =
+                        Box::new(resample_source(start.source, target_rate, target_channels));
+                }
+                normalized.push_back(start);
+            }
+            starts = normalized;
         }
         let first = tracks[0].0.clone();
         self.duration_ms = first.duration_ms;
@@ -965,6 +1024,17 @@ fn sequence_is_gapless_without_crossfade() {
         sequence.lock().unwrap().0.as_ref().map(|track| track.id),
         Some(2)
     );
+}
+
+#[test]
+fn resamples_mixed_rates_and_channels() {
+    use rodio::buffer::SamplesBuffer;
+    let source: Box<dyn Source<Item = i16> + Send> =
+        Box::new(SamplesBuffer::new(2, 48_000, vec![100i16; 96_000]));
+    let resampled = resample_source(source, 44_100, 1);
+    assert_eq!(resampled.sample_rate(), 44_100);
+    assert_eq!(resampled.channels(), 1);
+    assert_eq!(resampled.count(), 44_100);
 }
 
 #[test]

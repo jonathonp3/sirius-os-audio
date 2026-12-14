@@ -275,13 +275,16 @@ fn update_one(
     }
     if !matches!(
         extension.as_str(),
-        "flac" | "mp3" | "ogg" | "opus" | "m4a" | "m4v" | "mp4" | "aac"
+        "flac" | "mp3" | "ogg" | "opus" | "m4a" | "m4v" | "mp4" | "aac" | "webm"
     ) {
         return Err(fail(
             track_id,
             "unsupported_format",
             "unsupported tag format",
         ));
+    }
+    if extension == "webm" {
+        return update_webm(conn, track_id, &row, &path, fields, cover, art_dir);
     }
     let stem = path
         .file_stem()
@@ -330,6 +333,24 @@ fn update_one(
         Some("set") => art_hash,
         _ => row.art_hash.clone(),
     };
+    update_database(conn, track_id, fields, effective_art)?;
+    Ok(())
+}
+
+fn sidecar_path(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("track");
+    path.with_file_name(format!("{name}.sirius.json"))
+}
+
+fn update_database(
+    conn: &Connection,
+    track_id: i64,
+    fields: &TagFields,
+    art_hash: Option<String>,
+) -> std::result::Result<(), TagFailure> {
     conn.execute(
         "UPDATE tracks SET title=?1, artist=?2, album=?3, album_artist=?4,
           track_no=?5, disc_no=?6, year=?7, genre=?8, art_hash=?9, updated_at=?10
@@ -343,13 +364,103 @@ fn update_one(
             fields.disc_no.flatten(),
             fields.year.flatten(),
             fields.genre.clone().flatten(),
-            effective_art,
+            art_hash,
             now(),
             track_id
         ],
     )
     .map_err(|error| fail(track_id, "write_failed", error.to_string()))?;
     Ok(())
+}
+
+fn update_webm(
+    conn: &Connection,
+    track_id: i64,
+    row: &library::TrackRow,
+    path: &Path,
+    fields: &TagFields,
+    cover: Option<&Cover>,
+    art_dir: Option<&Path>,
+) -> std::result::Result<(), TagFailure> {
+    let effective_art = match cover.map(|cover| cover.action.as_str()) {
+        Some("remove") => None,
+        Some("set") => {
+            let cover_path = cover
+                .and_then(|cover| cover.path.as_deref())
+                .ok_or_else(|| fail(track_id, "invalid_tag", "cover.path is required"))?;
+            let bytes = fs::read(cover_path)
+                .map_err(|error| fail(track_id, "not_found", error.to_string()))?;
+            let (_, extension) = image_mime(&bytes)
+                .ok_or_else(|| fail(track_id, "invalid_tag", "cover must be JPEG or PNG"))?;
+            let hash: String = Sha256::digest(&bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            if let Some(dir) = art_dir {
+                fs::create_dir_all(dir).ok();
+                fs::write(dir.join(format!("{hash}.{extension}")), &bytes).ok();
+            }
+            Some(hash)
+        }
+        _ => row.art_hash.clone(),
+    };
+    let sidecar = sidecar_path(path);
+    let mut value: serde_json::Value = fs::read(&sidecar)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| fail(track_id, "write_failed", "invalid sidecar"))?;
+    for (key, field) in [
+        ("title", &fields.title),
+        ("artist", &fields.artist),
+        ("album", &fields.album),
+        ("album_artist", &fields.album_artist),
+        ("genre", &fields.genre),
+    ] {
+        match field {
+            None => {}
+            Some(None) => {
+                object.remove(key);
+            }
+            Some(Some(value)) => {
+                object.insert(key.into(), serde_json::Value::String(value.clone()));
+            }
+        }
+    }
+    for (key, field) in [
+        ("track_no", fields.track_no),
+        ("disc_no", fields.disc_no),
+        ("year", fields.year),
+    ] {
+        match field {
+            None => {}
+            Some(None) => {
+                object.remove(key);
+            }
+            Some(Some(value)) => {
+                object.insert(key.into(), serde_json::json!(value));
+            }
+        }
+    }
+    if let Some(hash) = &effective_art {
+        object.insert("art_hash".into(), serde_json::Value::String(hash.clone()));
+    } else {
+        object.remove("art_hash");
+    }
+    let temp = sidecar.with_extension("json.tmp");
+    let bytes = serde_json::to_vec_pretty(&value)
+        .map_err(|error| fail(track_id, "write_failed", error.to_string()))?;
+    fs::write(&temp, bytes).map_err(|error| fail(track_id, "write_failed", error.to_string()))?;
+    OpenOptions::new()
+        .write(true)
+        .open(&temp)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| fail(track_id, "write_failed", error.to_string()))?;
+    fs::rename(&temp, &sidecar)
+        .map_err(|error| fail(track_id, "write_failed", error.to_string()))?;
+    update_database(conn, track_id, fields, effective_art)
 }
 
 pub fn update_tags(
@@ -472,6 +583,41 @@ mod tests {
             crate::library::track(&conn, id).unwrap().unwrap().title,
             None
         );
+    }
+
+    #[test]
+    fn updates_webm_via_sidecar_and_rescans() {
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("music");
+        std::fs::create_dir_all(&music).unwrap();
+        let track = music.join("tone.webm");
+        std::fs::copy("tests/fixtures/tone.webm", &track).unwrap();
+        let conn = open_and_migrate(&dir.path().join("library.db")).unwrap();
+        crate::library::add_root(&conn, &music).unwrap();
+        crate::library::scan(&conn, &music, false, None).unwrap();
+        let id: i64 = conn
+            .query_row("SELECT id FROM tracks", [], |row| row.get(0))
+            .unwrap();
+        let result = update_tags(
+            &conn,
+            &UpdateTagsParams {
+                track_ids: vec![id],
+                fields: TagFields {
+                    title: Some(Some("WebM title".into())),
+                    artist: Some(Some("WebM artist".into())),
+                    ..empty_fields()
+                },
+                cover: None,
+            },
+            None,
+        )
+        .unwrap();
+        assert!(result.failed.is_empty(), "{:?}", result.failed);
+        assert!(track.with_file_name("tone.webm.sirius.json").exists());
+        crate::library::scan(&conn, &music, false, None).unwrap();
+        let row = crate::library::track(&conn, id).unwrap().unwrap();
+        assert_eq!(row.title.as_deref(), Some("WebM title"));
+        assert_eq!(row.artist.as_deref(), Some("WebM artist"));
     }
 
     #[test]

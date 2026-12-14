@@ -324,6 +324,53 @@ fn cache_art(tag: Option<&lofty::tag::Tag>, art_dir: Option<&Path>) -> Option<St
     Some(hash)
 }
 
+fn apply_webm_sidecar(path: &Path, meta: &mut TrackMeta) {
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("track");
+    let sidecar = path.with_file_name(format!("{name}.sirius.json"));
+    let Ok(bytes) = std::fs::read(sidecar) else {
+        return;
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return;
+    };
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(ToString::to_string)
+    };
+    if let Some(title) = text("title") {
+        meta.title = Some(title);
+    }
+    if let Some(artist) = text("artist") {
+        meta.artist = Some(artist);
+    }
+    if let Some(album) = text("album") {
+        meta.album = Some(album);
+    }
+    if let Some(album_artist) = text("album_artist") {
+        meta.album_artist = Some(album_artist);
+    }
+    if let Some(genre) = text("genre") {
+        meta.genre = Some(genre);
+    }
+    if let Some(track_no) = value.get("track_no").and_then(serde_json::Value::as_i64) {
+        meta.track_no = Some(track_no);
+    }
+    if let Some(disc_no) = value.get("disc_no").and_then(serde_json::Value::as_i64) {
+        meta.disc_no = Some(disc_no);
+    }
+    if let Some(year) = value.get("year").and_then(serde_json::Value::as_i64) {
+        meta.year = Some(year);
+    }
+    if let Some(hash) = text("art_hash") {
+        meta.art_hash = Some(hash);
+    }
+}
+
 fn read_webm_meta(path: &Path) -> std::result::Result<TrackMeta, EngineError> {
     let metadata = std::fs::metadata(path)?;
     let mtime = metadata
@@ -397,13 +444,9 @@ fn read_webm_meta(path: &Path) -> std::result::Result<TrackMeta, EngineError> {
     } else {
         0
     };
-    Ok(basic(
-        fallback_title,
-        duration_ms,
-        sample_rate,
-        channels,
-        bitrate,
-    ))
+    let mut meta = basic(fallback_title, duration_ms, sample_rate, channels, bitrate);
+    apply_webm_sidecar(path, &mut meta);
+    Ok(meta)
 }
 
 fn read_meta(path: &Path, art_dir: Option<&Path>) -> std::result::Result<TrackMeta, EngineError> {
