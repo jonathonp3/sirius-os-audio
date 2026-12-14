@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/protocol",
+    "crates/engine",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["Sirius OS Audio contributors"]
+license = "MIT"
+repository = "https://github.com/sirius-os/sirius-os-audio"
