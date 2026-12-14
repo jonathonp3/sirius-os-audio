@@ -656,45 +656,49 @@ impl Bellatrix {
     fn right_panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(10.0);
         let art_size = 280.0;
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(art_size), egui::Sense::hover());
-        let fallback = self
-            .palette
-            .first()
-            .copied()
-            .unwrap_or(Color32::from_rgb(42, 46, 54));
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(12), fallback);
-        if let Some(texture) = &self.art {
-            ui.put(
-                rect,
-                egui::Image::new(texture).fit_to_exact_size(Vec2::splat(art_size)),
-            );
-        }
+        ui.vertical_centered(|ui| {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(art_size), egui::Sense::hover());
+            let fallback = self
+                .palette
+                .first()
+                .copied()
+                .unwrap_or(Color32::from_rgb(42, 46, 54));
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(12), fallback);
+            if let Some(texture) = &self.art {
+                ui.put(
+                    rect,
+                    egui::Image::new(texture).fit_to_exact_size(Vec2::splat(art_size)),
+                );
+            }
+        });
         ui.add_space(14.0);
-        if let Some(track) = &self.current {
-            ui.label(
-                RichText::new(track.title.as_deref().unwrap_or("Untitled"))
-                    .size(20.0)
-                    .strong(),
-            );
-            ui.label(
-                RichText::new(track.artist.as_deref().unwrap_or("Unknown artist"))
-                    .size(13.0)
-                    .color(Color32::from_rgb(175, 181, 191)),
-            );
-            ui.label(
-                RichText::new(track.album.as_deref().unwrap_or("Unknown album"))
-                    .size(11.0)
-                    .color(Color32::from_rgb(135, 142, 152)),
-            );
-        } else {
-            ui.label(RichText::new("Nothing playing").size(18.0).strong());
-            ui.label(
-                RichText::new("Choose a track from the library")
-                    .size(12.0)
-                    .color(Color32::from_rgb(140, 146, 156)),
-            );
-        }
+        ui.vertical_centered(|ui| {
+            if let Some(track) = &self.current {
+                ui.label(
+                    RichText::new(track.title.as_deref().unwrap_or("Untitled"))
+                        .size(20.0)
+                        .strong(),
+                );
+                ui.label(
+                    RichText::new(track.artist.as_deref().unwrap_or("Unknown artist"))
+                        .size(13.0)
+                        .color(Color32::from_rgb(175, 181, 191)),
+                );
+                ui.label(
+                    RichText::new(track.album.as_deref().unwrap_or("Unknown album"))
+                        .size(11.0)
+                        .color(Color32::from_rgb(135, 142, 152)),
+                );
+            } else {
+                ui.label(RichText::new("Nothing playing").size(18.0).strong());
+                ui.label(
+                    RichText::new("Choose a track from the library")
+                        .size(12.0)
+                        .color(Color32::from_rgb(140, 146, 156)),
+                );
+            }
+        });
         ui.add_space(10.0);
         let progress = if self.duration_ms > 0 {
             self.position_ms as f32 / self.duration_ms as f32
@@ -720,12 +724,23 @@ impl Bellatrix {
                 );
             });
         });
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button("⏮").clicked() {
+            let total = 154.0;
+            ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
+            if ui
+                .add(egui::Button::new("⏮").min_size(Vec2::new(42.0, 42.0)))
+                .clicked()
+            {
                 self.transport("player.previous");
             }
             if ui
-                .button(RichText::new(if self.playing { "⏸" } else { "▶" }).size(22.0))
+                .add(
+                    egui::Button::new(
+                        RichText::new(if self.playing { "⏸" } else { "▶" }).size(22.0),
+                    )
+                    .min_size(Vec2::new(54.0, 54.0)),
+                )
                 .clicked()
             {
                 self.transport(if self.playing {
@@ -734,21 +749,30 @@ impl Bellatrix {
                     "player.play"
                 });
             }
-            if ui.button("⏭").clicked() {
+            if ui
+                .add(egui::Button::new("⏭").min_size(Vec2::new(42.0, 42.0)))
+                .clicked()
+            {
                 self.transport("player.next");
             }
         });
         let mut volume = self.volume;
-        if ui
-            .add(egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false))
-            .changed()
-        {
-            self.volume = volume;
-            if let Some(client) = self.client.as_ref() {
-                let _: Result<serde_json::Value, _> =
-                    client.call("player.volume", &PlayerVolumeParams { volume });
+        ui.horizontal(|ui| {
+            ui.add_space(((ui.available_width() - 160.0) / 2.0).max(0.0));
+            if ui
+                .add_sized(
+                    Vec2::new(160.0, 18.0),
+                    egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false),
+                )
+                .changed()
+            {
+                self.volume = volume;
+                if let Some(client) = self.client.as_ref() {
+                    let _: Result<serde_json::Value, _> =
+                        client.call("player.volume", &PlayerVolumeParams { volume });
+                }
             }
-        }
+        });
         ui.add_space(10.0);
         ui.separator();
         ui.label(
