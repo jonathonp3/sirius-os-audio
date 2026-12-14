@@ -43,6 +43,7 @@ struct Ui {
     status: gtk::Label,
     volume: gtk::Scale,
     queue_count: gtk::Label,
+    palette_provider: gtk::CssProvider,
 }
 
 fn main() -> glib::ExitCode {
@@ -81,6 +82,14 @@ fn build_ui(app: &adw::Application) {
         .build();
 
     install_css();
+    let palette_provider = gtk::CssProvider::new();
+    if let Some(display) = gtk::gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &palette_provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        );
+    }
 
     let art = gtk::Picture::new();
     art.set_size_request(280, 280);
@@ -192,6 +201,7 @@ fn build_ui(app: &adw::Application) {
     content.set_margin_bottom(24);
     content.set_margin_start(24);
     content.set_margin_end(24);
+    content.add_css_class("content-tint");
     content.append(&now_card);
     content.append(&right);
 
@@ -241,6 +251,7 @@ fn build_ui(app: &adw::Application) {
         status: status.clone(),
         volume: volume.clone(),
         queue_count: queue_count.clone(),
+        palette_provider,
     });
 
     wire_controls(&ui, &state);
@@ -493,6 +504,7 @@ fn load_art(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track: Option<&Track>) {
         },
     );
     if let Ok(art) = result {
+        apply_palette(ui, &art.palette);
         if let Some(path) = art.path {
             let path = PathBuf::from(path);
             ui.art.set_filename(Some(&path));
@@ -573,6 +585,35 @@ fn update_position(ui: &Rc<Ui>, position_ms: i64, duration_ms: i64) {
         "-{}",
         format_time((duration_ms - position_ms).max(0))
     ));
+}
+
+fn apply_palette(ui: &Rc<Ui>, palette: &[String]) {
+    if palette.is_empty() {
+        ui.palette_provider.load_from_string("");
+        return;
+    }
+    let rgba = |hex: &str, alpha: f64| -> String {
+        let value = hex.trim_start_matches('#');
+        if value.len() != 6 {
+            return format!("rgba(91,140,255,{alpha})");
+        }
+        let channel =
+            |index: usize| u8::from_str_radix(&value[index..index + 2], 16).unwrap_or(128);
+        format!("rgba({},{},{},{alpha})", channel(0), channel(2), channel(4))
+    };
+    let first = rgba(&palette[0], 0.30);
+    let second = palette
+        .get(1)
+        .map(|value| rgba(value, 0.24))
+        .unwrap_or_else(|| first.clone());
+    let third = palette
+        .get(2)
+        .map(|value| rgba(value, 0.20))
+        .unwrap_or_else(|| first.clone());
+    let css = format!(
+        ".content-tint {{ background-image: linear-gradient(127deg, {first}, transparent 68%), linear-gradient(217deg, {second}, transparent 70%), linear-gradient(336deg, {third}, transparent 72%); border-radius: 16px; }}"
+    );
+    ui.palette_provider.load_from_string(&css);
 }
 
 fn set_status(ui: &Rc<Ui>, message: &str) {

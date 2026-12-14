@@ -5,6 +5,7 @@ members = [
     "crates/engine",
     "crates/client",
     "apps/rigel",
+    "apps/bellatrix",
 ]
 
 [workspace.package]

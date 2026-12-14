@@ -304,6 +304,21 @@ fn persist_position(conn: &rusqlite::Connection, playback: &PlaybackEngine) {
     );
 }
 
+fn art_palette(path: &std::path::Path) -> Vec<String> {
+    let Ok(image) = image::open(path) else {
+        return Vec::new();
+    };
+    let rgba = image.to_rgba8();
+    let Ok(palette) = color_thief::get_palette(rgba.as_raw(), color_thief::ColorFormat::Rgba, 5, 5)
+    else {
+        return Vec::new();
+    };
+    palette
+        .into_iter()
+        .map(|color| format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b))
+        .collect()
+}
+
 fn dispatch(
     server: &Server,
     method: &str,
@@ -423,6 +438,7 @@ fn dispatch(
                 mime: None,
                 bytes_base64: None,
                 path: None,
+                palette: Vec::new(),
             };
             if let Some(hash) = hash {
                 if let Ok(entries) = std::fs::read_dir(&server.art_dir) {
@@ -439,6 +455,7 @@ fn dispatch(
                                         "webp" => "image/webp".to_string(),
                                         _ => "application/octet-stream".to_string(),
                                     });
+                            result.palette = art_palette(&path);
                             result.path = Some(path.to_string_lossy().to_string());
                             break;
                         }

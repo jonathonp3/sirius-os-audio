@@ -7,8 +7,8 @@ Two local music apps on one shared Rust engine.
 | **Rigel** | GTK4 + libadwaita | The player: transport, now playing, queue, media keys |
 | **Bellatrix** | Rust GUI (`egui`/`eframe`) | The library: browse, search, playlists, queue editing, visualizer |
 
-**Status: pre-alpha.** This repository currently contains the contract docs,
-not an implementation.
+**Status: pre-alpha.** The engine, daemon, shared client, Rigel GTK player
+and Bellatrix egui workspace are implemented as first shells.
 
 ## Architecture
 
@@ -47,6 +47,7 @@ and the front cover only.
 ```text
 crates/engine        sirius-audio daemon + library + CLI
 crates/protocol      shared JSON-RPC types
+crates/client        shared Rust JSON-RPC client
 apps/rigel           GTK4 player
 apps/bellatrix       egui library/queue/visualizer
 assets/              icons, desktop files, metainfo
