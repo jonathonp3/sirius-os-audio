@@ -36,7 +36,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' apps/bellatrix/Cargo.toml | head -1)
           for asset in $(gh release view latest --json assets --jq '.assets[].name'); do
             case "$asset" in
               "Bellatrix-${VERSION}.AppImage"|"Bellatrix-${VERSION}.AppImage.zsync"|"Bellatrix-${VERSION}.AppImage.sha256") ;;
