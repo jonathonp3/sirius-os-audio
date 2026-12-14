@@ -21,6 +21,9 @@ pub enum EngineError {
     #[error("Invalid path: {0}")]
     InvalidPath(String),
 
+    #[error("Metadata error: {0}")]
+    Metadata(String),
+
     #[error("Audio error: {0}")]
     Audio(#[from] crate::audio::AudioError),
 }
