@@ -32,6 +32,107 @@ enum Commands {
         #[command(subcommand)]
         command: LibraryCommands,
     },
+    /// Queue operations
+    Queue {
+        #[arg(long)]
+        db: Option<PathBuf>,
+        #[command(subcommand)]
+        command: QueueCommands,
+    },
+    /// Playlist operations
+    Playlist {
+        #[arg(long)]
+        db: Option<PathBuf>,
+        #[command(subcommand)]
+        command: PlaylistCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum QueueCommands {
+    Get,
+    Add {
+        #[arg(long)]
+        tracks: String,
+        #[arg(long)]
+        position: Option<i64>,
+    },
+    Remove {
+        #[arg(long)]
+        entries: String,
+    },
+    Reorder {
+        #[arg(long)]
+        entries: String,
+    },
+    Clear,
+    Volume {
+        #[arg(long)]
+        value: f64,
+    },
+    Repeat {
+        #[arg(long)]
+        mode: String,
+    },
+    Shuffle {
+        #[arg(long)]
+        enabled: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum PlaylistCommands {
+    List,
+    Get {
+        #[arg(long)]
+        id: i64,
+    },
+    Create {
+        #[arg(long)]
+        name: String,
+    },
+    Rename {
+        #[arg(long)]
+        id: i64,
+        #[arg(long)]
+        name: String,
+    },
+    Delete {
+        #[arg(long)]
+        id: i64,
+    },
+    Add {
+        #[arg(long)]
+        id: i64,
+        #[arg(long)]
+        tracks: String,
+        #[arg(long)]
+        position: Option<i64>,
+    },
+    Remove {
+        #[arg(long)]
+        id: i64,
+        #[arg(long)]
+        entries: String,
+    },
+    Reorder {
+        #[arg(long)]
+        id: i64,
+        #[arg(long)]
+        entries: String,
+    },
+    Export {
+        #[arg(long)]
+        id: i64,
+        #[arg(long)]
+        path: PathBuf,
+        #[arg(long)]
+        absolute: bool,
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        skip_missing: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -207,7 +308,159 @@ fn main() -> anyhow::Result<()> {
             }
             Ok(())
         }
+        Commands::Queue { db, command } => {
+            let (conn, _) = open_database(db)?;
+            match command {
+                QueueCommands::Get => print_queue(&conn)?,
+                QueueCommands::Add { tracks, position } => {
+                    print_queue(&conn)?;
+                    let ids = parse_ids(&tracks)?;
+                    let state = sirius_audio_engine::queue::queue_add(&conn, &ids, position)?;
+                    print_queue_result(&state);
+                }
+                QueueCommands::Remove { entries } => {
+                    let ids = parse_ids(&entries)?;
+                    let state = sirius_audio_engine::queue::queue_remove(&conn, &ids)?;
+                    print_queue_result(&state);
+                }
+                QueueCommands::Reorder { entries } => {
+                    let ids = parse_ids(&entries)?;
+                    let state = sirius_audio_engine::queue::queue_reorder(&conn, &ids)?;
+                    print_queue_result(&state);
+                }
+                QueueCommands::Clear => {
+                    let state = sirius_audio_engine::queue::queue_clear(&conn)?;
+                    print_queue_result(&state);
+                }
+                QueueCommands::Volume { value } => println!(
+                    "volume {}",
+                    sirius_audio_engine::queue::queue_set_volume(&conn, value)?
+                ),
+                QueueCommands::Repeat { mode } => println!(
+                    "repeat {}",
+                    sirius_audio_engine::queue::queue_set_repeat(&conn, &mode)?
+                ),
+                QueueCommands::Shuffle { enabled } => println!(
+                    "shuffle {}",
+                    sirius_audio_engine::queue::queue_set_shuffle(&conn, enabled)?
+                ),
+            }
+            Ok(())
+        }
+        Commands::Playlist { db, command } => {
+            let (conn, _) = open_database(db)?;
+            match command {
+                PlaylistCommands::List => {
+                    for item in sirius_audio_engine::playlist::playlist_list(&conn)?.playlists {
+                        println!("{}\t{}\t{}", item.id, item.name, item.count);
+                    }
+                }
+                PlaylistCommands::Get { id } => print_playlist(&conn, id)?,
+                PlaylistCommands::Create { name } => {
+                    let created = sirius_audio_engine::playlist::playlist_create(&conn, &name)?;
+                    println!("{}\t{}", created.id, created.name);
+                }
+                PlaylistCommands::Rename { id, name } => {
+                    let renamed = sirius_audio_engine::playlist::playlist_rename(&conn, id, &name)?;
+                    println!("{}\t{}", renamed.id, renamed.name);
+                }
+                PlaylistCommands::Delete { id } => println!(
+                    "{}",
+                    if sirius_audio_engine::playlist::playlist_delete(&conn, id)? {
+                        "deleted"
+                    } else {
+                        "not found"
+                    }
+                ),
+                PlaylistCommands::Add {
+                    id,
+                    tracks,
+                    position,
+                } => {
+                    let ids = parse_ids(&tracks)?;
+                    let playlist =
+                        sirius_audio_engine::playlist::playlist_add(&conn, id, &ids, position)?;
+                    print_playlist_result(&playlist);
+                }
+                PlaylistCommands::Remove { id, entries } => {
+                    let ids = parse_ids(&entries)?;
+                    let playlist = sirius_audio_engine::playlist::playlist_remove(&conn, id, &ids)?;
+                    print_playlist_result(&playlist);
+                }
+                PlaylistCommands::Reorder { id, entries } => {
+                    let ids = parse_ids(&entries)?;
+                    let playlist =
+                        sirius_audio_engine::playlist::playlist_reorder(&conn, id, &ids)?;
+                    print_playlist_result(&playlist);
+                }
+                PlaylistCommands::Export {
+                    id,
+                    path,
+                    absolute,
+                    force,
+                    skip_missing,
+                } => {
+                    let result = sirius_audio_engine::playlist::playlist_export(
+                        &conn,
+                        id,
+                        &path,
+                        !absolute,
+                        force,
+                        skip_missing,
+                    )?;
+                    println!(
+                        "{}\t{} tracks\t{} missing",
+                        result.path,
+                        result.count,
+                        result.missing.len()
+                    );
+                }
+            }
+            Ok(())
+        }
     }
+}
+
+fn print_queue(conn: &rusqlite::Connection) -> anyhow::Result<()> {
+    let state = sirius_audio_engine::queue::queue_get(conn)?;
+    print_queue_result(&state);
+    Ok(())
+}
+
+fn print_queue_result(state: &sirius_audio_protocol::queue::QueueGetResult) {
+    for item in &state.items {
+        println!("{}\t{}\t{}", item.position, item.entry_id, item.track.path);
+    }
+    println!("{} item(s), position {}", state.items.len(), state.position);
+}
+
+fn print_playlist(conn: &rusqlite::Connection, id: i64) -> anyhow::Result<()> {
+    let playlist = sirius_audio_engine::playlist::playlist_get(conn, id)?;
+    println!("{}\t{}", playlist.id, playlist.name);
+    for entry in &playlist.entries {
+        println!(
+            "{}\t{}\t{}",
+            entry.position, entry.entry_id, entry.track.path
+        );
+    }
+    Ok(())
+}
+
+fn print_playlist_result(playlist: &sirius_audio_protocol::playlist::PlaylistGetResult) {
+    println!("{}\t{}", playlist.id, playlist.name);
+    for entry in &playlist.entries {
+        println!(
+            "{}\t{}\t{}",
+            entry.position, entry.entry_id, entry.track.path
+        );
+    }
+}
+
+fn parse_ids(value: &str) -> anyhow::Result<Vec<i64>> {
+    value
+        .split(',')
+        .map(|item| item.trim().parse::<i64>().map_err(Into::into))
+        .collect()
 }
 
 fn open_database(path: Option<PathBuf>) -> anyhow::Result<(rusqlite::Connection, PathBuf)> {
