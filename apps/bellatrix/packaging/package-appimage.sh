@@ -3,7 +3,7 @@ set -euo pipefail
 APP=bellatrix
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TARGET=${CARGO_TARGET_DIR:-$ROOT/target}
-VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)
+VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/apps/bellatrix/Cargo.toml" | head -1)
 APPDIR=$(mktemp -d)
 chmod 755 "$APPDIR"
 trap 'rm -rf "$APPDIR"' EXIT
