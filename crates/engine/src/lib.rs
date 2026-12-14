@@ -6,5 +6,6 @@ pub mod library;
 pub mod paths;
 pub mod playlist;
 pub mod queue;
+pub mod tags;
 
 pub use error::{EngineError, Result};

@@ -15,7 +15,8 @@ use serde_json::{json, Value};
 use sirius_audio_protocol::error_codes::*;
 use sirius_audio_protocol::library::{
     AddRootParams, AddRootResult, AlbumsParams, AlbumsResult, ArtistsParams, ArtistsResult,
-    LibraryRoot, LibraryRootsResult, RemoveRootParams, TrackParams, TrackResult,
+    LibraryRoot, LibraryRootsResult, RemoveRootParams, TrackParams, TrackResult, UpdateTagsParams,
+    UpdateTagsResult,
 };
 use sirius_audio_protocol::methods::{ScanParams, ScanResult, SearchParams, SearchResult};
 use sirius_audio_protocol::playlist::{
@@ -290,6 +291,15 @@ fn dispatch(server: &Server, method: &str, params: &Value) -> std::result::Resul
             serde_json::to_value(AlbumsResult {
                 albums: found.albums.iter().map(|album| album.to_album()).collect(),
                 total: found.total,
+            })
+        }
+        "library.update_tags" => {
+            let params: UpdateTagsParams = decode(params)?;
+            let result = crate::tags::update_tags(&conn, &params, Some(&server.art_dir))
+                .map_err(internal)?;
+            serde_json::to_value(UpdateTagsResult {
+                updated: result.updated,
+                failed: result.failed,
             })
         }
         "library.artists" => {

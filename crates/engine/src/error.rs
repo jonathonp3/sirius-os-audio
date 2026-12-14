@@ -33,6 +33,12 @@ pub enum EngineError {
     #[error("Missing files: {0:?}")]
     MissingFiles(Vec<String>),
 
+    #[error("Too many tracks for one tag edit: {0}")]
+    TooManyTracks(usize),
+
+    #[error("Tag edit failed: {0}")]
+    TagEdit(String),
+
     #[error("Invalid path: {0}")]
     InvalidPath(String),
 
