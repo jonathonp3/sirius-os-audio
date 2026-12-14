@@ -1,20 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-/// system.hello request params
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HelloParams {
-    pub client: String,
-    pub version: String,
-}
-
-/// system.hello result
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HelloResult {
-    pub engine: String,
-    pub version: String,
-    pub protocol: i64,
-    pub capabilities: Vec<String>,
-}
+pub use crate::library::{TrackParams, TrackResult};
+pub use crate::system::{HelloParams, HelloResult};
 
 /// library.scan request params
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,18 +49,6 @@ pub struct SearchParams {
 pub struct SearchResult {
     pub tracks: Vec<Track>,
     pub total: i64,
-}
-
-/// library.track request params
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TrackParams {
-    pub track_id: i64,
-}
-
-/// library.track result
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TrackResult {
-    pub track: Track,
 }
 
 /// Track type

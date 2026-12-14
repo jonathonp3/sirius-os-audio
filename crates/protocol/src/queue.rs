@@ -1,6 +1,11 @@
 use serde::{Deserialize, Serialize};
 
-/// queue.get result
+use crate::methods::Track;
+use crate::OkResult;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct QueueGetParams {}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueueGetResult {
     pub items: Vec<QueueItem>,
@@ -9,7 +14,6 @@ pub struct QueueGetResult {
     pub repeat: String,
 }
 
-/// queue.add request params
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueueAddParams {
     pub track_ids: Vec<i64>,
@@ -17,40 +21,60 @@ pub struct QueueAddParams {
     pub position: Option<i64>,
 }
 
-/// queue.add result
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueueAddResult {
     pub items: Vec<QueueItem>,
 }
 
-/// queue.remove request params
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueueRemoveParams {
     pub entry_ids: Vec<i64>,
 }
 
-/// queue.remove result
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueueRemoveResult {
     pub items: Vec<QueueItem>,
 }
 
-/// queue.reorder request params
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueueReorderParams {
     pub entry_ids: Vec<i64>,
 }
 
-/// queue.reorder result
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueueReorderResult {
     pub items: Vec<QueueItem>,
 }
 
-/// QueueItem type
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct QueueClearParams {}
+
+pub type QueueClearResult = OkResult;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueueSetShuffleParams {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueueSetShuffleResult {
+    pub shuffle: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueueSetRepeatParams {
+    pub mode: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueueSetRepeatResult {
+    pub repeat: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueueItem {
     pub entry_id: i64,
     pub position: i64,
     pub track_id: i64,
+    pub track: Track,
 }
