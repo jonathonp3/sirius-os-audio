@@ -10,6 +10,10 @@ use lofty::tag::{Accessor, ItemKey};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use symphonia::core::formats::FormatOptions;
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
 use walkdir::WalkDir;
 
 use crate::error::{EngineError, Result};
@@ -353,65 +357,48 @@ fn read_webm_meta(path: &Path) -> std::result::Result<TrackMeta, EngineError> {
         .file_stem()
         .and_then(|value| value.to_str())
         .map(ToString::to_string);
-    let output = std::process::Command::new("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-show_format",
-            "-show_streams",
-            "-of",
-            "json",
-        ])
-        .arg(path)
-        .output();
-    let Ok(output) = output else {
+    let Ok(file) = std::fs::File::open(path) else {
         return Ok(basic(fallback_title, 0, 0, 0, 0));
     };
-    if !output.status.success() {
+    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    hint.with_extension("webm");
+    let probe = symphonia::default::get_probe().format(
+        &hint,
+        stream,
+        &FormatOptions::default(),
+        &MetadataOptions::default(),
+    );
+    let Ok(probed) = probe else {
         return Ok(basic(fallback_title, 0, 0, 0, 0));
-    }
-    let value: serde_json::Value = match serde_json::from_slice(&output.stdout) {
-        Ok(value) => value,
-        Err(_) => return Ok(basic(fallback_title, 0, 0, 0, 0)),
     };
-    let format = value.get("format");
-    let tags = format.and_then(|format| format.get("tags"));
-    let tag = |key: &str| {
-        tags.and_then(|tags| tags.get(key))
-            .and_then(serde_json::Value::as_str)
-            .map(ToString::to_string)
+    let format = probed.format;
+    let Some(track) = format.default_track() else {
+        return Ok(basic(fallback_title, 0, 0, 0, 0));
     };
-    let duration_ms = format
-        .and_then(|format| format.get("duration"))
-        .and_then(serde_json::Value::as_str)
-        .and_then(|value| value.parse::<f64>().ok())
-        .map(|seconds| (seconds * 1000.0) as i64)
+    let sample_rate = track.codec_params.sample_rate.map(i64::from).unwrap_or(0);
+    let channels = track
+        .codec_params
+        .channels
+        .map(|channels| channels.count() as i64)
         .unwrap_or(0);
-    let bitrate = format
-        .and_then(|format| format.get("bit_rate"))
-        .and_then(serde_json::Value::as_str)
-        .and_then(|value| value.parse::<i64>().ok())
-        .map(|value| value / 1000)
-        .unwrap_or(0);
-    let audio = value
-        .get("streams")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|streams| {
-            streams.iter().find(|stream| {
-                stream.get("codec_type").and_then(serde_json::Value::as_str) == Some("audio")
-            })
-        });
-    let sample_rate = audio
-        .and_then(|audio| audio.get("sample_rate"))
-        .and_then(serde_json::Value::as_str)
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(0);
-    let channels = audio
-        .and_then(|audio| audio.get("channels"))
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(0);
+    let duration_ms = match (track.codec_params.n_frames, track.codec_params.time_base) {
+        (Some(frames), Some(time_base)) => {
+            frames as i64 * i64::from(time_base.numer) * 1000 / i64::from(time_base.denom).max(1)
+        }
+        (Some(frames), None) => {
+            frames as i64 * 1000
+                / i64::from(track.codec_params.sample_rate.unwrap_or(48_000)).max(1)
+        }
+        _ => 0,
+    };
+    let bitrate = if duration_ms > 0 {
+        (metadata.len() as i64 * 8) / duration_ms.max(1)
+    } else {
+        0
+    };
     Ok(basic(
-        tag("title").or(fallback_title),
+        fallback_title,
         duration_ms,
         sample_rate,
         channels,

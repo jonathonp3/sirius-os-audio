@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use opus_pure::{OggOpusReader, OpusDecoder as PureOpusDecoder, Trim, MAX_PACKET_SAMPLES};
 use rodio::buffer::SamplesBuffer;
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::source::Source;
@@ -88,52 +89,132 @@ fn is_aac_like(path: &Path) -> bool {
     )
 }
 
-fn try_decode_external_audio(path: &Path, offset_ms: i64) -> Result<Option<SamplesBuffer<i16>>> {
+fn try_decode_ogg_opus(path: &Path, offset_ms: i64) -> Result<Option<SamplesBuffer<i16>>> {
     let extension = path
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if !matches!(extension.as_str(), "opus" | "ogg" | "webm") {
+    if extension != "opus" && extension != "ogg" {
         return Ok(None);
     }
-    let output = std::process::Command::new("ffmpeg")
-        .args(["-v", "error", "-nostdin", "-i"])
-        .arg(path)
-        .args([
-            "-f",
-            "s16le",
-            "-acodec",
-            "pcm_s16le",
-            "-ac",
-            "2",
-            "-ar",
-            "48000",
-            "pipe:1",
-        ])
-        .output()
-        .map_err(|error| {
-            EngineError::Audio(crate::audio::AudioError::DeviceError(format!(
-                "ffmpeg is required to decode {}: {error}",
-                path.display()
-            )))
+    let mut reader = match OggOpusReader::new(BufReader::new(File::open(path)?)) {
+        Ok(reader) => reader,
+        Err(error) => {
+            if extension == "ogg" {
+                return Ok(None);
+            }
+            return Err(EngineError::Audio(crate::audio::AudioError::DeviceError(
+                error.to_string(),
+            )));
+        }
+    };
+    let head = reader.head().clone();
+    let channels = head.channel_count as usize;
+    let mut decoder = head.decoder(48_000).map_err(|error| {
+        EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
+    })?;
+    let mut trim = Trim::new(&head, 48_000, channels).map_err(|error| {
+        EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
+    })?;
+    let mut block = vec![0.0f32; MAX_PACKET_SAMPLES * channels];
+    let mut samples: Vec<i16> = Vec::new();
+    for packet in reader.packets() {
+        let packet = packet.map_err(|error| {
+            EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
         })?;
-    if !output.status.success() {
-        let message = String::from_utf8_lossy(&output.stderr);
-        return Err(EngineError::Audio(crate::audio::AudioError::DeviceError(
-            message.trim().to_string(),
-        )));
+        let frames = decoder
+            .decode(&packet.data, MAX_PACKET_SAMPLES, &mut block)
+            .map_err(|error| {
+                EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
+            })?;
+        for sample in trim.keep(&packet, &block[..frames * channels]) {
+            samples.push((sample.clamp(-1.0, 1.0) * 32767.0) as i16);
+        }
     }
-    let mut samples: Vec<i16> = output
-        .stdout
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|bytes| i16::from_le_bytes(*bytes))
-        .collect();
-    let skip = (offset_ms.max(0) as usize * 48_000 * 2).min(samples.len());
+    let skip = (offset_ms.max(0) as usize * 48_000 * channels).min(samples.len());
     samples.drain(..skip);
-    Ok(Some(SamplesBuffer::new(2, 48_000, samples)))
+    Ok(Some(SamplesBuffer::new(channels as u16, 48_000, samples)))
+}
+
+fn try_decode_webm_opus(path: &Path, offset_ms: i64) -> Result<Option<SamplesBuffer<i16>>> {
+    if !path
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case("webm"))
+    {
+        return Ok(None);
+    }
+    let file = Box::new(File::open(path)?);
+    let stream = MediaSourceStream::new(file, Default::default());
+    let mut hint = Hint::new();
+    hint.with_extension("webm");
+    let probed = symphonia::default::get_probe()
+        .format(
+            &hint,
+            stream,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .map_err(|error| {
+            EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
+        })?;
+    let mut format = probed.format;
+    let track = format.default_track().ok_or_else(|| {
+        EngineError::Audio(crate::audio::AudioError::DeviceError(
+            "no audio track".into(),
+        ))
+    })?;
+    if track.codec_params.codec != symphonia::core::codecs::CODEC_TYPE_OPUS {
+        return Ok(None);
+    }
+    let track_id = track.id;
+    let channels = track
+        .codec_params
+        .channels
+        .map(|channels| channels.count())
+        .unwrap_or(2)
+        .max(1);
+    let pre_skip = track.codec_params.delay.unwrap_or(312) as usize;
+    let mut decoder = PureOpusDecoder::new(48_000, channels).map_err(|error| {
+        EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
+    })?;
+    let mut output = vec![0i16; MAX_PACKET_SAMPLES * channels];
+    let mut samples: Vec<i16> = Vec::new();
+    let mut skipped = 0usize;
+    loop {
+        let packet = match format.next_packet() {
+            Ok(packet) => packet,
+            Err(symphonia::core::errors::Error::IoError(error))
+                if error.kind() == std::io::ErrorKind::UnexpectedEof =>
+            {
+                break
+            }
+            Err(error) => {
+                return Err(EngineError::Audio(crate::audio::AudioError::DeviceError(
+                    error.to_string(),
+                )))
+            }
+        };
+        if packet.track_id() != track_id || packet.data.is_empty() {
+            continue;
+        }
+        let frames = decoder
+            .decode_s16(&packet.data, MAX_PACKET_SAMPLES, &mut output)
+            .map_err(|error| {
+                EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
+            })?;
+        let mut start = 0;
+        if skipped < pre_skip {
+            let skip_frames = (pre_skip - skipped).min(frames);
+            start = skip_frames * channels;
+            skipped += skip_frames;
+        }
+        samples.extend_from_slice(&output[start..frames * channels]);
+    }
+    let skip = (offset_ms.max(0) as usize * 48_000 * channels).min(samples.len());
+    samples.drain(..skip);
+    Ok(Some(SamplesBuffer::new(channels as u16, 48_000, samples)))
 }
 
 fn decode_aac(path: &Path, offset_ms: i64) -> Result<SamplesBuffer<i16>> {
@@ -304,10 +385,14 @@ impl PlaybackEngine {
         self.stop();
         let mut starts = VecDeque::new();
         for (index, (track, path)) in tracks.iter().enumerate() {
-            let source: Box<dyn Source<Item = i16> + Send> = if let Some(external) =
-                try_decode_external_audio(path, if index == 0 { offset_ms } else { 0 })?
+            let source: Box<dyn Source<Item = i16> + Send> = if let Some(webm) =
+                try_decode_webm_opus(path, if index == 0 { offset_ms } else { 0 })?
             {
-                Box::new(external)
+                Box::new(webm)
+            } else if let Some(ogg) =
+                try_decode_ogg_opus(path, if index == 0 { offset_ms } else { 0 })?
+            {
+                Box::new(ogg)
             } else if is_aac_like(path) {
                 Box::new(decode_aac(path, if index == 0 { offset_ms } else { 0 })?)
             } else {
@@ -1058,18 +1143,21 @@ mod tests {
     }
 
     #[test]
-    fn decodes_opus_ogg_vorbis_mp3_and_webm() {
-        for fixture in [
-            "tests/fixtures/tone.opus",
-            "tests/fixtures/tone.webm",
-            "tests/fixtures/tone.ogg",
-        ] {
-            let source = try_decode_external_audio(Path::new(fixture), 0)
-                .unwrap()
-                .unwrap();
+    fn decodes_opus_webm_ogg_vorbis_and_mp3() {
+        for fixture in ["tests/fixtures/tone.opus", "tests/fixtures/tone.webm"] {
+            let source = if fixture.ends_with("webm") {
+                try_decode_webm_opus(Path::new(fixture), 0)
+                    .unwrap()
+                    .unwrap()
+            } else {
+                try_decode_ogg_opus(Path::new(fixture), 0).unwrap().unwrap()
+            };
             assert_eq!(source.sample_rate(), 48_000);
             assert!(source.count() > 0, "{fixture}");
         }
+        assert!(try_decode_ogg_opus(Path::new("tests/fixtures/tone.ogg"), 0)
+            .unwrap()
+            .is_none());
         let fixture = "tests/fixtures/tone.mp3";
         let source = Decoder::new(BufReader::new(File::open(fixture).unwrap())).unwrap();
         assert!(source.count() > 0, "{fixture}");
