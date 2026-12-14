@@ -14,9 +14,9 @@ use serde_json::{json, Value};
 
 use sirius_audio_protocol::error_codes::*;
 use sirius_audio_protocol::library::{
-    AddRootParams, AddRootResult, AlbumsParams, AlbumsResult, ArtistsParams, ArtistsResult,
-    LibraryRoot, LibraryRootsResult, RemoveRootParams, TrackParams, TrackResult, UpdateTagsParams,
-    UpdateTagsResult,
+    AddRootParams, AddRootResult, AlbumsParams, AlbumsResult, ArtParams, ArtResult, ArtistsParams,
+    ArtistsResult, LibraryRoot, LibraryRootsResult, RemoveRootParams, TrackParams, TrackResult,
+    UpdateTagsParams, UpdateTagsResult,
 };
 use sirius_audio_protocol::methods::{ScanParams, ScanResult, SearchParams, SearchResult};
 use sirius_audio_protocol::player::{
@@ -409,6 +409,43 @@ fn dispatch(
             serde_json::to_value(ScanResult {
                 scan_id: report.scan_id,
             })
+        }
+        "library.art" => {
+            let params: ArtParams = decode(params)?;
+            let hash = if let Some(track_id) = params.track_id {
+                library::track(&conn, track_id)
+                    .map_err(internal)?
+                    .and_then(|track| track.art_hash)
+            } else {
+                None
+            };
+            let mut result = ArtResult {
+                mime: None,
+                bytes_base64: None,
+                path: None,
+            };
+            if let Some(hash) = hash {
+                if let Ok(entries) = std::fs::read_dir(&server.art_dir) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().to_string();
+                        if name.starts_with(&hash) {
+                            let path = entry.path();
+                            result.mime =
+                                path.extension()
+                                    .and_then(|value| value.to_str())
+                                    .map(|ext| match ext {
+                                        "png" => "image/png".to_string(),
+                                        "jpg" | "jpeg" => "image/jpeg".to_string(),
+                                        "webp" => "image/webp".to_string(),
+                                        _ => "application/octet-stream".to_string(),
+                                    });
+                            result.path = Some(path.to_string_lossy().to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+            serde_json::to_value(result)
         }
         "library.search" => {
             let params: SearchParams = decode(params)?;
