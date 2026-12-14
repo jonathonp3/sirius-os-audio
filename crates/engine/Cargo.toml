@@ -21,6 +21,7 @@ sha2 = "0.10"
 lofty = "0.20"
 walkdir = "2"
 pathdiff = "0.2"
+rodio = { version = "0.20", features = ["symphonia-all"] }
 sirius-audio-protocol = { path = "../protocol" }
 
 [dev-dependencies]

@@ -19,6 +19,11 @@ use sirius_audio_protocol::library::{
     UpdateTagsResult,
 };
 use sirius_audio_protocol::methods::{ScanParams, ScanResult, SearchParams, SearchResult};
+use sirius_audio_protocol::player::{
+    PlayerDevicesResult, PlayerNextResult, PlayerPauseResult, PlayerPlayParams, PlayerPlayResult,
+    PlayerPreviousResult, PlayerSeekParams, PlayerSeekResult, PlayerStateParams, PlayerStopResult,
+    PlayerToggleResult, PlayerVolumeParams, PlayerVolumeResult,
+};
 use sirius_audio_protocol::playlist::{
     PlaylistAddParams, PlaylistAddResult, PlaylistCreateParams, PlaylistCreateResult,
     PlaylistDeleteParams, PlaylistExportParams, PlaylistExportResult, PlaylistGetParams,
@@ -36,6 +41,7 @@ use sirius_audio_protocol::system::{
 use sirius_audio_protocol::{Error, OkResult, Request, Response};
 
 use crate::library;
+use crate::playback::PlaybackEngine;
 use crate::playlist;
 use crate::queue;
 
@@ -89,6 +95,7 @@ fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
     let reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream;
     let mut hello = false;
+    let mut playback = PlaybackEngine::new();
     for line in reader.lines() {
         let line = line?;
         if line.trim().is_empty() {
@@ -128,7 +135,7 @@ fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
             continue;
         }
         let params = request.params.unwrap_or_else(|| json!({}));
-        let (result, error) = match dispatch(&server, &request.method, &params) {
+        let (result, error) = match dispatch(&server, &request.method, &params, &mut playback) {
             Ok(value) => (Some(value), None),
             Err(RpcError { code, message }) => (
                 None,
@@ -174,7 +181,12 @@ impl RpcError {
     }
 }
 
-fn dispatch(server: &Server, method: &str, params: &Value) -> std::result::Result<Value, RpcError> {
+fn dispatch(
+    server: &Server,
+    method: &str,
+    params: &Value,
+    playback: &mut PlaybackEngine,
+) -> std::result::Result<Value, RpcError> {
     let conn = server
         .conn
         .lock()
@@ -421,30 +433,114 @@ fn dispatch(server: &Server, method: &str, params: &Value) -> std::result::Resul
                 missing: result.missing,
             })
         }
+        "player.play" => {
+            let params: PlayerPlayParams = decode(params)?;
+            let player = &mut *playback;
+            let track = match params.track_id {
+                Some(id) => library::track(&conn, id)
+                    .map_err(internal)?
+                    .map(|row| row.to_track()),
+                None => {
+                    let snapshot = queue::queue_snapshot(&conn).map_err(internal)?;
+                    snapshot
+                        .result
+                        .items
+                        .iter()
+                        .find(|item| Some(item.entry_id) == snapshot.current_entry_id)
+                        .map(|item| item.track.clone())
+                }
+            };
+            let Some(track) = track else {
+                return Err(RpcError::new(APPLICATION_ERROR, "no track to play"));
+            };
+            player
+                .play(track.clone(), Path::new(&track.path))
+                .map_err(internal)?;
+            serde_json::to_value(PlayerPlayResult {
+                state: player.state().state,
+                track: Some(track),
+            })
+        }
+        "player.pause" => {
+            let player = &mut *playback;
+            player.pause();
+            serde_json::to_value(PlayerPauseResult {
+                state: player.state().state,
+            })
+        }
+        "player.toggle" => {
+            let player = &mut *playback;
+            player.toggle();
+            serde_json::to_value(PlayerToggleResult {
+                state: player.state().state,
+            })
+        }
+        "player.stop" => {
+            let player = &mut *playback;
+            player.stop();
+            serde_json::to_value(PlayerStopResult {
+                state: player.state().state,
+            })
+        }
+        "player.seek" => {
+            let params: PlayerSeekParams = decode(params)?;
+            let player = &mut *playback;
+            let position_ms = player.seek(params.position_ms).map_err(internal)?;
+            serde_json::to_value(PlayerSeekResult { position_ms })
+        }
         "player.volume" => {
-            let value = params
-                .get("volume")
-                .and_then(Value::as_f64)
-                .ok_or_else(|| RpcError::new(INVALID_PARAMS, "volume is required"))?;
-            let volume = queue::queue_set_volume(&conn, value).map_err(internal)?;
-            serde_json::to_value(sirius_audio_protocol::player::PlayerVolumeResult { volume })
+            let params: PlayerVolumeParams = decode(params)?;
+            let player = &mut *playback;
+            let volume = player.set_volume(params.volume);
+            queue::queue_set_volume(&conn, volume).map_err(internal)?;
+            serde_json::to_value(PlayerVolumeResult { volume })
         }
         "player.state" => {
+            let _: PlayerStateParams = decode(params)?;
+            let player = &mut *playback;
+            serde_json::to_value(player.state())
+        }
+        "player.next" | "player.previous" => {
+            let forward = method == "player.next";
             let snapshot = queue::queue_snapshot(&conn).map_err(internal)?;
-            let track = snapshot
+            let current = snapshot
                 .result
                 .items
                 .iter()
-                .find(|item| Some(item.entry_id) == snapshot.current_entry_id)
-                .map(|item| item.track.clone());
-            serde_json::to_value(sirius_audio_protocol::player::PlayerStateResult {
-                state: "stopped".into(),
-                track,
-                position_ms: 0,
-                duration_ms: 0,
-                volume: snapshot.volume,
-                device: None,
-            })
+                .position(|item| Some(item.entry_id) == snapshot.current_entry_id);
+            let next = match (forward, current) {
+                (true, Some(index)) => snapshot.result.items.get(index + 1),
+                (false, Some(index)) if index > 0 => snapshot.result.items.get(index - 1),
+                _ => snapshot.result.items.first(),
+            };
+            let Some(item) = next else {
+                return Err(RpcError::new(APPLICATION_ERROR, "queue is empty"));
+            };
+            let player = &mut *playback;
+            player
+                .play(item.track.clone(), Path::new(&item.track.path))
+                .map_err(internal)?;
+            queue::queue_set_current(&conn, item.entry_id).map_err(internal)?;
+            if forward {
+                serde_json::to_value(PlayerNextResult {
+                    state: player.state().state,
+                    track: Some(item.track.clone()),
+                })
+            } else {
+                serde_json::to_value(PlayerPreviousResult {
+                    state: player.state().state,
+                    track: Some(item.track.clone()),
+                })
+            }
+        }
+        "player.devices" => serde_json::to_value(PlayerDevicesResult {
+            devices: PlaybackEngine::devices(),
+        }),
+        "player.set_device" => {
+            return Err(RpcError::new(
+                APPLICATION_ERROR,
+                "output device selection is not implemented in this build",
+            ));
         }
         _ => {
             return Err(RpcError::new(
