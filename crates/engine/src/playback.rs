@@ -199,6 +199,39 @@ impl PlaybackEngine {
         Ok(position_ms)
     }
 
+    pub fn set_device(&mut self, name: &str) -> Result<String> {
+        let host = rodio::cpal::default_host();
+        let device = host
+            .output_devices()
+            .map_err(|error| {
+                EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
+            })?
+            .find(|device| device.name().ok().as_deref() == Some(name))
+            .ok_or_else(|| {
+                EngineError::Audio(crate::audio::AudioError::DeviceError(format!(
+                    "unknown output device `{name}`"
+                )))
+            })?;
+        let (stream, handle) = OutputStream::try_from_device(&device).map_err(|error| {
+            EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
+        })?;
+        let was_paused = self.status == PlaybackStatus::Paused;
+        let position = self.position_ms();
+        let track = self.track.clone();
+        let path = self.path.clone();
+        self.stop();
+        self._stream = Some(stream);
+        self.handle = Some(handle);
+        self.device = Some(name.to_string());
+        if let (Some(track), Some(path)) = (track, path) {
+            self.play_at(track, Path::new(&path), position)?;
+            if was_paused {
+                self.pause();
+            }
+        }
+        Ok(name.to_string())
+    }
+
     pub fn set_volume(&mut self, volume: f64) -> f64 {
         self.volume = volume.clamp(0.0, 1.0);
         if let Some(sink) = &self.sink {

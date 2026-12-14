@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 use sirius_audio_protocol::error_codes::*;
@@ -179,6 +179,13 @@ impl RpcError {
             message: message.into(),
         }
     }
+}
+
+fn persist_position(conn: &rusqlite::Connection, playback: &PlaybackEngine) {
+    let _ = conn.execute(
+        "UPDATE queue_state SET position_ms = ?1 WHERE id = 1",
+        params![playback.state().position_ms],
+    );
 }
 
 fn dispatch(
@@ -456,6 +463,7 @@ fn dispatch(
             player
                 .play(track.clone(), Path::new(&track.path))
                 .map_err(internal)?;
+            persist_position(&conn, player);
             serde_json::to_value(PlayerPlayResult {
                 state: player.state().state,
                 track: Some(track),
@@ -464,6 +472,7 @@ fn dispatch(
         "player.pause" => {
             let player = &mut *playback;
             player.pause();
+            persist_position(&conn, player);
             serde_json::to_value(PlayerPauseResult {
                 state: player.state().state,
             })
@@ -471,6 +480,7 @@ fn dispatch(
         "player.toggle" => {
             let player = &mut *playback;
             player.toggle();
+            persist_position(&conn, player);
             serde_json::to_value(PlayerToggleResult {
                 state: player.state().state,
             })
@@ -478,6 +488,7 @@ fn dispatch(
         "player.stop" => {
             let player = &mut *playback;
             player.stop();
+            persist_position(&conn, player);
             serde_json::to_value(PlayerStopResult {
                 state: player.state().state,
             })
@@ -486,6 +497,7 @@ fn dispatch(
             let params: PlayerSeekParams = decode(params)?;
             let player = &mut *playback;
             let position_ms = player.seek(params.position_ms).map_err(internal)?;
+            persist_position(&conn, player);
             serde_json::to_value(PlayerSeekResult { position_ms })
         }
         "player.volume" => {
