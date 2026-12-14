@@ -44,3 +44,7 @@ if [ -z "$TOOL" ] || [ ! -x "$TOOL" ]; then
 fi
 mkdir -p "$ROOT/dist"
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" -n -u "gh-releases-zsync|jonathonp3|sirius-os-audio|latest|Rigel-*.AppImage.zsync" "$APPDIR" "$ROOT/dist/Rigel-$VERSION.AppImage"
+IMAGE="$ROOT/dist/Rigel-$VERSION.AppImage"
+if command -v zsyncmake >/dev/null 2>&1; then
+  zsyncmake -u "gh-releases-zsync|jonathonp3|sirius-os-audio|latest|Rigel-*.AppImage.zsync" -o "$IMAGE.zsync" "$IMAGE"
+fi

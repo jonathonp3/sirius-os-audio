@@ -21,7 +21,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked -p rigel -p sirius-audio-engine
       - run: bash apps/rigel/packaging/package-appimage.sh
-      - run: sha256sum dist/Rigel-*.AppImage > dist/Rigel-*.AppImage.sha256
+      - run: |
+          cd dist
+          for image in Rigel-*.AppImage; do sha256sum "$image" > "$image.sha256"; done
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
