@@ -8,5 +8,5 @@ Icon=org.siriusos.Bellatrix
 Terminal=false
 StartupNotify=true
 StartupWMClass=org.siriusos.Bellatrix
-Categories=AudioVideo;Audio;Music;Utility;
+Categories=AudioVideo;Audio;Music;
 Keywords=music;library;playlist;queue;tag;visualizer;

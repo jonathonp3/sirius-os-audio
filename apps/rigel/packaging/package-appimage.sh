@@ -5,15 +5,19 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TARGET=${CARGO_TARGET_DIR:-$ROOT/target}
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)
 APPDIR=$(mktemp -d)
+chmod 755 "$APPDIR"
 trap 'rm -rf "$APPDIR"' EXIT
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib/sirius-audio" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps" "$APPDIR/usr/share/metainfo"
 install -m755 "$TARGET/release/$APP" "$APPDIR/usr/bin/$APP"
 install -m755 "$TARGET/release/sirius-audio" "$APPDIR/usr/lib/sirius-audio/sirius-audio"
 install -m644 "$ROOT/apps/$APP/packaging/org.siriusos.Rigel.desktop" "$APPDIR/usr/share/applications/org.siriusos.Rigel.desktop"
 install -m644 "$ROOT/apps/$APP/packaging/org.siriusos.Rigel.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/org.siriusos.Rigel.svg"
+install -m644 "$ROOT/apps/$APP/packaging/org.siriusos.Rigel.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/org.siriusos.Rigel.png"
 install -m644 "$ROOT/apps/$APP/packaging/org.siriusos.Rigel.metainfo.xml" "$APPDIR/usr/share/metainfo/org.siriusos.Rigel.metainfo.xml"
 cp "$APPDIR/usr/share/applications/org.siriusos.Rigel.desktop" "$APPDIR/org.siriusos.Rigel.desktop"
 cp "$APPDIR/usr/share/icons/hicolor/scalable/apps/org.siriusos.Rigel.svg" "$APPDIR/org.siriusos.Rigel.svg"
+cp "$APPDIR/usr/share/icons/hicolor/256x256/apps/org.siriusos.Rigel.png" "$APPDIR/org.siriusos.Rigel.png"
+cp "$APPDIR/usr/share/icons/hicolor/256x256/apps/org.siriusos.Rigel.png" "$APPDIR/.DirIcon"
 cat > "$APPDIR/AppRun" <<'RUN'
 #!/bin/sh
 HERE=$(dirname "$(readlink -f "$0")")
@@ -31,6 +35,7 @@ fi
 exec "$HERE/usr/bin/rigel" "$@"
 RUN
 chmod +x "$APPDIR/AppRun"
+chmod -R a+rX "$APPDIR"
 TOOL="${APPIMAGETOOL:-}"
 if [ -z "$TOOL" ] || [ ! -x "$TOOL" ]; then
   TOOL="$APPDIR/appimagetool"
