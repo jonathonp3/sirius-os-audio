@@ -413,9 +413,23 @@ fn upsert_track(conn: &Connection, path: &Path, meta: &TrackMeta) -> Result<bool
 pub fn scan(
     conn: &Connection,
     path: &Path,
-    _full: bool,
+    full: bool,
     art_dir: Option<&Path>,
 ) -> Result<ScanReport> {
+    scan_with_progress(conn, path, full, art_dir, |_| {})
+}
+
+/// Scan with a callback invoked at the start, periodically and on completion.
+pub fn scan_with_progress<F>(
+    conn: &Connection,
+    path: &Path,
+    _full: bool,
+    art_dir: Option<&Path>,
+    mut progress: F,
+) -> Result<ScanReport>
+where
+    F: FnMut(&ScanReport),
+{
     let root = canonical_root(path)?;
     let root_text = root.to_string_lossy().to_string();
     add_root(conn, &root)?;
@@ -431,6 +445,7 @@ pub fn scan(
         tracks_added: 0,
         errors: 0,
     };
+    progress(&report);
     for entry in WalkDir::new(&root).follow_links(false) {
         let entry = match entry {
             Ok(entry) => entry,
@@ -446,6 +461,9 @@ pub fn scan(
             continue;
         }
         report.files_seen += 1;
+        if report.files_seen % 10 == 0 {
+            progress(&report);
+        }
         match read_meta(entry.path(), art_dir) {
             Ok(meta) => match upsert_track(&tx, entry.path(), &meta) {
                 Ok(added) => {
@@ -460,6 +478,7 @@ pub fn scan(
     }
     tx.commit()?;
     report.state = "complete".to_string();
+    progress(&report);
     Ok(report)
 }
 

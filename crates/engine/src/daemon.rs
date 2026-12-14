@@ -21,8 +21,9 @@ use sirius_audio_protocol::library::{
 use sirius_audio_protocol::methods::{ScanParams, ScanResult, SearchParams, SearchResult};
 use sirius_audio_protocol::player::{
     PlayerDevicesResult, PlayerNextResult, PlayerPauseResult, PlayerPlayParams, PlayerPlayResult,
-    PlayerPreviousResult, PlayerSeekParams, PlayerSeekResult, PlayerStateParams, PlayerStopResult,
-    PlayerToggleResult, PlayerVolumeParams, PlayerVolumeResult,
+    PlayerPreviousResult, PlayerSeekParams, PlayerSeekResult, PlayerSetDeviceParams,
+    PlayerSetDeviceResult, PlayerStateParams, PlayerStopResult, PlayerToggleResult,
+    PlayerVolumeParams, PlayerVolumeResult,
 };
 use sirius_audio_protocol::playlist::{
     PlaylistAddParams, PlaylistAddResult, PlaylistCreateParams, PlaylistCreateResult,
@@ -106,6 +107,13 @@ fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
             |row| row.get::<_, i64>(0),
         ) {
             playback.restore_position(position);
+        }
+        if let Ok(device) = conn.query_row(
+            "SELECT value FROM settings WHERE key = 'output_device'",
+            [],
+            |row| row.get::<_, String>(0),
+        ) {
+            let _ = playback.set_device(&device);
         }
     }
     let subscription = Arc::new(Mutex::new(None::<usize>));
@@ -214,22 +222,13 @@ fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
             continue;
         }
         let params = request.params.unwrap_or_else(|| json!({}));
-        if request.method == "library.scan" {
-            let _ = send_value(
-                &writer,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "method": "scan",
-                    "params": { "state": "running", "scan_id": 0, "files_seen": 0, "tracks_added": 0, "errors": 0 }
-                }),
-            );
-        }
         let (result, error) = match dispatch(
             &server,
             &request.method,
             &params,
             &mut playback,
             &subscription,
+            &writer,
         ) {
             Ok(value) => (Some(value), None),
             Err(RpcError { code, message }) => (
@@ -247,21 +246,6 @@ fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
         }
         if request.method == "system.shutdown" && error.is_none() {
             server.stop.store(true, Ordering::SeqCst);
-        }
-        if request.method == "library.scan" && error.is_none() {
-            let scan_id = result
-                .as_ref()
-                .and_then(|value| value.get("scan_id"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            let _ = send_value(
-                &writer,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "method": "scan",
-                    "params": { "state": "complete", "scan_id": scan_id, "files_seen": 0, "tracks_added": 0, "errors": 0 }
-                }),
-            );
         }
         let response = Response {
             jsonrpc: "2.0".into(),
@@ -317,6 +301,7 @@ fn dispatch(
     params: &Value,
     playback: &mut PlaybackEngine,
     subscription: &Arc<Mutex<Option<usize>>>,
+    writer: &Arc<Mutex<UnixStream>>,
 ) -> std::result::Result<Value, RpcError> {
     let conn = server
         .conn
@@ -388,11 +373,28 @@ fn dispatch(
             let path = params
                 .path
                 .ok_or_else(|| RpcError::new(INVALID_PARAMS, "path is required"))?;
-            let report = library::scan(
+            let writer = writer.clone();
+            let report = library::scan_with_progress(
                 &conn,
                 Path::new(&path),
                 params.full.unwrap_or(false),
                 Some(&server.art_dir),
+                |report| {
+                    let _ = send_value(
+                        &writer,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "method": "scan",
+                            "params": {
+                                "state": report.state,
+                                "scan_id": report.scan_id,
+                                "files_seen": report.files_seen,
+                                "tracks_added": report.tracks_added,
+                                "errors": report.errors
+                            }
+                        }),
+                    );
+                },
             )
             .map_err(internal)?;
             serde_json::to_value(ScanResult {
@@ -683,10 +685,22 @@ fn dispatch(
             devices: PlaybackEngine::devices(),
         }),
         "player.set_device" => {
-            return Err(RpcError::new(
-                APPLICATION_ERROR,
-                "output device selection is not implemented in this build",
-            ));
+            let params: PlayerSetDeviceParams = decode(params)?;
+            let player = &mut *playback;
+            let name = player.set_device(&params.id).map_err(internal)?;
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('output_device', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![name],
+            )
+            .map_err(|error| RpcError::new(INTERNAL_ERROR, error.to_string()))?;
+            serde_json::to_value(PlayerSetDeviceResult {
+                device: sirius_audio_protocol::player::AudioDevice {
+                    id: name.clone(),
+                    name,
+                    is_default: false,
+                },
+            })
         }
         "visualizer.subscribe" => {
             let params: VisualizerSubscribeParams = decode(params)?;

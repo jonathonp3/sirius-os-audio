@@ -22,6 +22,7 @@ lofty = "0.20"
 walkdir = "2"
 pathdiff = "0.2"
 rodio = { version = "0.20", features = ["symphonia-all"] }
+rustfft = "6"
 sirius-audio-protocol = { path = "../protocol" }
 
 [dev-dependencies]
