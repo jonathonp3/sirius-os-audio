@@ -19,7 +19,7 @@ use sirius_audio_protocol::library::{
 use sirius_audio_protocol::methods::{ScanStatusResult, Track};
 
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "flac", "mp3", "ogg", "opus", "wav", "m4a", "m4v", "mp4", "aac",
+    "flac", "mp3", "ogg", "opus", "webm", "wav", "m4a", "m4v", "mp4", "aac",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -320,8 +320,120 @@ fn cache_art(tag: Option<&lofty::tag::Tag>, art_dir: Option<&Path>) -> Option<St
     Some(hash)
 }
 
+fn read_webm_meta(path: &Path) -> std::result::Result<TrackMeta, EngineError> {
+    let metadata = std::fs::metadata(path)?;
+    let mtime = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0);
+    let basic =
+        |title: Option<String>, duration_ms: i64, sample_rate: i64, channels: i64, bitrate: i64| {
+            TrackMeta {
+                title,
+                artist: None,
+                album: None,
+                album_artist: None,
+                track_no: None,
+                disc_no: None,
+                year: None,
+                genre: None,
+                duration_ms,
+                format: "webm".into(),
+                sample_rate,
+                channels,
+                bitrate,
+                size: metadata.len().min(i64::MAX as u64) as i64,
+                mtime,
+                art_hash: None,
+            }
+        };
+    let fallback_title = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .map(ToString::to_string);
+    let output = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_format",
+            "-show_streams",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output();
+    let Ok(output) = output else {
+        return Ok(basic(fallback_title, 0, 0, 0, 0));
+    };
+    if !output.status.success() {
+        return Ok(basic(fallback_title, 0, 0, 0, 0));
+    }
+    let value: serde_json::Value = match serde_json::from_slice(&output.stdout) {
+        Ok(value) => value,
+        Err(_) => return Ok(basic(fallback_title, 0, 0, 0, 0)),
+    };
+    let format = value.get("format");
+    let tags = format.and_then(|format| format.get("tags"));
+    let tag = |key: &str| {
+        tags.and_then(|tags| tags.get(key))
+            .and_then(serde_json::Value::as_str)
+            .map(ToString::to_string)
+    };
+    let duration_ms = format
+        .and_then(|format| format.get("duration"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| value.parse::<f64>().ok())
+        .map(|seconds| (seconds * 1000.0) as i64)
+        .unwrap_or(0);
+    let bitrate = format
+        .and_then(|format| format.get("bit_rate"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| value.parse::<i64>().ok())
+        .map(|value| value / 1000)
+        .unwrap_or(0);
+    let audio = value
+        .get("streams")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|streams| {
+            streams.iter().find(|stream| {
+                stream.get("codec_type").and_then(serde_json::Value::as_str) == Some("audio")
+            })
+        });
+    let sample_rate = audio
+        .and_then(|audio| audio.get("sample_rate"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(0);
+    let channels = audio
+        .and_then(|audio| audio.get("channels"))
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0);
+    Ok(basic(
+        tag("title").or(fallback_title),
+        duration_ms,
+        sample_rate,
+        channels,
+        bitrate,
+    ))
+}
+
 fn read_meta(path: &Path, art_dir: Option<&Path>) -> std::result::Result<TrackMeta, EngineError> {
-    let tagged = read_from_path(path).map_err(|error| EngineError::Metadata(error.to_string()))?;
+    let tagged = match read_from_path(path) {
+        Ok(tagged) => tagged,
+        Err(error) => {
+            if path
+                .extension()
+                .and_then(|value| value.to_str())
+                .map(|value| value.eq_ignore_ascii_case("webm"))
+                .unwrap_or(false)
+            {
+                return read_webm_meta(path);
+            }
+            return Err(EngineError::Metadata(error.to_string()));
+        }
+    };
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
     let properties = tagged.properties();
     let metadata = std::fs::metadata(path)?;

@@ -88,6 +88,54 @@ fn is_aac_like(path: &Path) -> bool {
     )
 }
 
+fn try_decode_external_audio(path: &Path, offset_ms: i64) -> Result<Option<SamplesBuffer<i16>>> {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(extension.as_str(), "opus" | "ogg" | "webm") {
+        return Ok(None);
+    }
+    let output = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(path)
+        .args([
+            "-f",
+            "s16le",
+            "-acodec",
+            "pcm_s16le",
+            "-ac",
+            "2",
+            "-ar",
+            "48000",
+            "pipe:1",
+        ])
+        .output()
+        .map_err(|error| {
+            EngineError::Audio(crate::audio::AudioError::DeviceError(format!(
+                "ffmpeg is required to decode {}: {error}",
+                path.display()
+            )))
+        })?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr);
+        return Err(EngineError::Audio(crate::audio::AudioError::DeviceError(
+            message.trim().to_string(),
+        )));
+    }
+    let mut samples: Vec<i16> = output
+        .stdout
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|bytes| i16::from_le_bytes(*bytes))
+        .collect();
+    let skip = (offset_ms.max(0) as usize * 48_000 * 2).min(samples.len());
+    samples.drain(..skip);
+    Ok(Some(SamplesBuffer::new(2, 48_000, samples)))
+}
+
 fn decode_aac(path: &Path, offset_ms: i64) -> Result<SamplesBuffer<i16>> {
     let file = Box::new(File::open(path)?);
     let stream = MediaSourceStream::new(file, Default::default());
@@ -256,7 +304,11 @@ impl PlaybackEngine {
         self.stop();
         let mut starts = VecDeque::new();
         for (index, (track, path)) in tracks.iter().enumerate() {
-            let source: Box<dyn Source<Item = i16> + Send> = if is_aac_like(path) {
+            let source: Box<dyn Source<Item = i16> + Send> = if let Some(external) =
+                try_decode_external_audio(path, if index == 0 { offset_ms } else { 0 })?
+            {
+                Box::new(external)
+            } else if is_aac_like(path) {
                 Box::new(decode_aac(path, if index == 0 { offset_ms } else { 0 })?)
             } else {
                 let file = File::open(path)?;
@@ -1003,6 +1055,24 @@ mod tests {
             sequence.lock().unwrap().0.as_ref().map(|track| track.id),
             Some(2)
         );
+    }
+
+    #[test]
+    fn decodes_opus_ogg_vorbis_mp3_and_webm() {
+        for fixture in [
+            "tests/fixtures/tone.opus",
+            "tests/fixtures/tone.webm",
+            "tests/fixtures/tone.ogg",
+        ] {
+            let source = try_decode_external_audio(Path::new(fixture), 0)
+                .unwrap()
+                .unwrap();
+            assert_eq!(source.sample_rate(), 48_000);
+            assert!(source.count() > 0, "{fixture}");
+        }
+        let fixture = "tests/fixtures/tone.mp3";
+        let source = Decoder::new(BufReader::new(File::open(fixture).unwrap())).unwrap();
+        assert!(source.count() > 0, "{fixture}");
     }
 
     #[test]
