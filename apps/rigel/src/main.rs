@@ -98,7 +98,7 @@ fn build_ui(app: &adw::Application) {
     }
 
     let art = gtk::Picture::new();
-    art.set_size_request(280, 280);
+    art.set_size_request(300, 300);
     art.set_content_fit(gtk::ContentFit::Cover);
     art.set_can_shrink(false);
     art.add_css_class("album-art");
@@ -155,22 +155,26 @@ fn build_ui(app: &adw::Application) {
     volume_row.append(&volume_icon);
     volume_row.append(&volume);
 
-    let now_card = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    now_card.add_css_class("now-card");
-    now_card.set_width_request(360);
-    now_card.set_valign(gtk::Align::Start);
-    now_card.set_halign(gtk::Align::Center);
-    now_card.append(&art);
-    now_card.append(&title);
-    now_card.append(&artist);
-    now_card.append(&album);
+    let now_panel = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    now_panel.add_css_class("now-panel");
+    now_panel.set_width_request(360);
+    now_panel.set_valign(gtk::Align::Start);
+    now_panel.append(&art);
+    now_panel.append(&title);
+    now_panel.append(&artist);
+    now_panel.append(&album);
+
     let progress_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    progress_row.set_hexpand(true);
     progress_row.append(&elapsed);
     progress_row.append(&progress);
     progress_row.append(&remaining);
-    now_card.append(&progress_row);
-    now_card.append(&controls);
-    now_card.append(&volume_row);
+
+    let dock = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    dock.add_css_class("dock");
+    dock.append(&progress_row);
+    dock.append(&controls);
+    dock.append(&volume_row);
 
     let queue_count = gtk::Label::new(None);
     queue_count.add_css_class("dim");
@@ -196,47 +200,32 @@ fn build_ui(app: &adw::Application) {
     status.set_xalign(0.0);
 
     let right = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    right.add_css_class("queue-panel");
+    right.add_css_class("queue-pane");
     right.set_hexpand(true);
     right.append(&queue_header);
     right.append(&scrolled);
     right.append(&status);
 
-    let content = gtk::Box::new(gtk::Orientation::Horizontal, 28);
-    content.set_margin_top(24);
-    content.set_margin_bottom(24);
-    content.set_margin_start(24);
-    content.set_margin_end(24);
-    content.add_css_class("content-tint");
-    content.append(&now_card);
-    content.append(&right);
+    let main_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    main_row.set_hexpand(true);
+    main_row.set_vexpand(true);
+    main_row.append(&now_panel);
+    main_row.append(&right);
+
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    root.add_css_class("player-surface");
+    root.set_hexpand(true);
+    root.set_vexpand(true);
+    root.append(&main_row);
+    root.append(&dock);
 
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&background));
-    overlay.add_overlay(&content);
+    overlay.add_overlay(&root);
 
     let header = adw::HeaderBar::new();
-    let playlist_toggle = gtk::ToggleButton::builder()
-        .icon_name("view-list-symbolic")
-        .active(true)
-        .tooltip_text("Hide playlist")
-        .build();
-    playlist_toggle.add_css_class("flat");
-    header.pack_start(&playlist_toggle);
     let title_widget = adw::WindowTitle::new("Rigel", "Sirius Audio");
     header.set_title_widget(Some(&title_widget));
-    let queue_for_toggle = right.clone();
-    let now_for_toggle = now_card.clone();
-    playlist_toggle.connect_toggled(move |button| {
-        let visible = button.is_active();
-        queue_for_toggle.set_visible(visible);
-        now_for_toggle.set_hexpand(!visible);
-        button.set_tooltip_text(Some(if visible {
-            "Hide playlist"
-        } else {
-            "Show playlist"
-        }));
-    });
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&overlay));
@@ -270,12 +259,7 @@ fn install_css() {
     let css = r#"
     window { background-color: #121316; color: #f1f2f4; }
     .background-art { filter: blur(34px); opacity: 0.14; }
-    .now-card {
-      background-color: alpha(#1b1d21, 0.86);
-      border: 1px solid alpha(#ffffff, 0.06);
-      border-radius: 18px;
-      padding: 22px;
-    }
+    .now-panel { padding: 18px 24px; }
     .album-art { border-radius: 12px; background-color: #25282e; }
     .track-title { font-size: 22px; font-weight: 800; }
     .track-artist { font-size: 14px; color: #b8bdc6; }
@@ -286,7 +270,9 @@ fn install_css() {
     .section-title { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #9aa0aa; }
     .dim { font-size: 11px; color: #7d838d; }
     .status { font-size: 11px; color: #7d838d; padding-top: 4px; }
-    .queue-panel { background-color: alpha(#141619, 0.72); border: 1px solid alpha(#ffffff, 0.05); border-radius: 16px; padding: 16px; }
+    .queue-pane { background-color: alpha(#141619, 0.78); border-left: 1px solid alpha(#ffffff, 0.07); padding: 18px 20px; }
+    .dock { background-color: alpha(#141619, 0.9); border-top: 1px solid alpha(#ffffff, 0.07); padding: 10px 20px; }
+    .player-surface { border-radius: 0; }
     .track-list { background: transparent; }
     .track-row { padding: 8px 10px; border-radius: 8px; }
     .track-row:hover { background-color: alpha(#ffffff, 0.05); }
@@ -617,7 +603,7 @@ fn apply_palette(ui: &Rc<Ui>, palette: &[String]) {
         .map(|value| rgba(value, 0.20))
         .unwrap_or_else(|| first.clone());
     let css = format!(
-        ".content-tint {{ background-image: linear-gradient(127deg, {first}, transparent 68%), linear-gradient(217deg, {second}, transparent 70%), linear-gradient(336deg, {third}, transparent 72%); border-radius: 16px; }}"
+        ".player-surface {{ background-image: linear-gradient(127deg, {first}, transparent 68%), linear-gradient(217deg, {second}, transparent 70%), linear-gradient(336deg, {third}, transparent 72%); border-radius: 0; }}"
     );
     ui.palette_provider.load_from_string(&css);
 }
