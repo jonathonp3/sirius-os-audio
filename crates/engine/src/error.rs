@@ -18,6 +18,21 @@ pub enum EngineError {
     #[error("Playlist not found: {0}")]
     PlaylistNotFound(i64),
 
+    #[error("Queue entry not found: {0}")]
+    QueueEntryNotFound(i64),
+
+    #[error("Invalid repeat mode: {0}")]
+    InvalidRepeatMode(String),
+
+    #[error("Playlist already exists: {0}")]
+    PlaylistExists(String),
+
+    #[error("Export already exists: {0}")]
+    ExportExists(String),
+
+    #[error("Missing files: {0:?}")]
+    MissingFiles(Vec<String>),
+
     #[error("Invalid path: {0}")]
     InvalidPath(String),
 
