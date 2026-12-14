@@ -13,7 +13,10 @@ use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
 use crate::error::{EngineError, Result};
-use sirius_audio_protocol::methods::Track;
+use sirius_audio_protocol::library::{
+    Album, AlbumsResult as ProtocolAlbumsResult, Artist, ArtistsResult as ProtocolArtistsResult,
+};
+use sirius_audio_protocol::methods::{ScanStatusResult, Track};
 
 pub const SUPPORTED_EXTENSIONS: &[&str] = &["flac", "mp3", "ogg", "opus", "wav", "m4a", "aac"];
 
@@ -52,6 +55,17 @@ pub struct ScanReport {
     pub files_seen: i64,
     pub tracks_added: i64,
     pub errors: i64,
+}
+
+impl ScanReport {
+    pub fn to_scan_status_result(&self) -> ScanStatusResult {
+        ScanStatusResult {
+            state: self.state.clone(),
+            files_seen: self.files_seen,
+            tracks_added: self.tracks_added,
+            errors: self.errors,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -105,10 +119,30 @@ pub struct AlbumRow {
     pub art_hash: Option<String>,
 }
 
+impl AlbumRow {
+    pub fn to_album(&self) -> Album {
+        Album {
+            album_artist: self.album_artist.clone(),
+            album: self.album.clone(),
+            track_count: self.track_count,
+            art_hash: self.art_hash.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ArtistRow {
     pub artist: String,
     pub track_count: i64,
+}
+
+impl ArtistRow {
+    pub fn to_artist(&self) -> Artist {
+        Artist {
+            artist: self.artist.clone(),
+            track_count: self.track_count,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -123,10 +157,28 @@ pub struct AlbumResult {
     pub total: i64,
 }
 
+impl AlbumResult {
+    pub fn to_albums_result(&self) -> ProtocolAlbumsResult {
+        ProtocolAlbumsResult {
+            albums: self.albums.iter().map(|row| row.to_album()).collect(),
+            total: self.total,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ArtistResult {
     pub artists: Vec<ArtistRow>,
     pub total: i64,
+}
+
+impl ArtistResult {
+    pub fn to_artists_result(&self) -> ProtocolArtistsResult {
+        ProtocolArtistsResult {
+            artists: self.artists.iter().map(|row| row.to_artist()).collect(),
+            total: self.total,
+        }
+    }
 }
 
 fn now() -> i64 {
@@ -547,8 +599,112 @@ mod tests {
         assert_eq!(track.sample_rate, 44100);
         assert_eq!(track.channels, 2);
         assert_eq!(track.bitrate, 1411);
-        assert_eq!(track.missing, false);
+        assert!(!track.missing);
         assert_eq!(track.art_id, Some("abc123hash".to_string()));
+    }
+
+    #[test]
+    fn scan_report_converts_to_scan_status_result() {
+        let report = ScanReport {
+            scan_id: 1,
+            state: "completed".to_string(),
+            files_seen: 10,
+            tracks_added: 8,
+            errors: 2,
+        };
+
+        let result = report.to_scan_status_result();
+
+        assert_eq!(result.state, "completed");
+        assert_eq!(result.files_seen, 10);
+        assert_eq!(result.tracks_added, 8);
+        assert_eq!(result.errors, 2);
+    }
+
+    #[test]
+    fn album_row_converts_to_protocol_album() {
+        let row = AlbumRow {
+            album_artist: "Test Artist".to_string(),
+            album: "Test Album".to_string(),
+            track_count: 12,
+            art_hash: Some("album_art_hash".to_string()),
+        };
+
+        let album = row.to_album();
+
+        assert_eq!(album.album_artist, "Test Artist");
+        assert_eq!(album.album, "Test Album");
+        assert_eq!(album.track_count, 12);
+        assert_eq!(album.art_hash, Some("album_art_hash".to_string()));
+    }
+
+    #[test]
+    fn artist_row_converts_to_protocol_artist() {
+        let row = ArtistRow {
+            artist: "Test Artist".to_string(),
+            track_count: 45,
+        };
+
+        let artist = row.to_artist();
+
+        assert_eq!(artist.artist, "Test Artist");
+        assert_eq!(artist.track_count, 45);
+    }
+
+    #[test]
+    fn album_result_converts_to_protocol_albums_result() {
+        let result = AlbumResult {
+            albums: vec![
+                AlbumRow {
+                    album_artist: "Artist A".to_string(),
+                    album: "Album One".to_string(),
+                    track_count: 10,
+                    art_hash: Some("hash1".to_string()),
+                },
+                AlbumRow {
+                    album_artist: "Artist B".to_string(),
+                    album: "Album Two".to_string(),
+                    track_count: 8,
+                    art_hash: None,
+                },
+            ],
+            total: 2,
+        };
+
+        let protocol_result = result.to_albums_result();
+
+        assert_eq!(protocol_result.total, 2);
+        assert_eq!(protocol_result.albums.len(), 2);
+        assert_eq!(protocol_result.albums[0].album, "Album One");
+        assert_eq!(protocol_result.albums[0].track_count, 10);
+        assert_eq!(protocol_result.albums[1].album, "Album Two");
+        assert_eq!(protocol_result.albums[1].track_count, 8);
+    }
+
+    #[test]
+    fn artist_result_converts_to_protocol_artists_result() {
+        let result = ArtistResult {
+            artists: vec![
+                ArtistRow {
+                    artist: "Artist A".to_string(),
+                    track_count: 25,
+                },
+                ArtistRow {
+                    artist: "Artist B".to_string(),
+                    track_count: 15,
+                },
+            ],
+            total: 2,
+        };
+
+        let protocol_result = result.to_artists_result();
+
+        assert_eq!(protocol_result.total, 2);
+        assert_eq!(protocol_result.artists.len(), 2);
+        assert_eq!(protocol_result.artists[0].artist, "Artist A");
+        assert_eq!(protocol_result.artists[0].track_count, 25);
+        assert_eq!(protocol_result.artists[1].artist, "Artist B");
+        assert_eq!(protocol_result.artists[1].track_count, 15);
     }
 }
 
