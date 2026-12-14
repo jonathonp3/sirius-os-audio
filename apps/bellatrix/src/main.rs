@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -5,12 +6,14 @@ use std::time::Duration;
 use eframe::egui;
 use egui::{Color32, CornerRadius, RichText, Vec2};
 use sirius_audio_client::Client;
-use sirius_audio_protocol::library::{ArtParams, ArtResult};
+use sirius_audio_protocol::library::{
+    ArtParams, ArtResult, TagFields, UpdateTagsParams, UpdateTagsResult,
+};
 use sirius_audio_protocol::methods::{SearchParams, SearchResult, Track};
 use sirius_audio_protocol::player::{
     PlayerPlayParams, PlayerStateParams, PlayerStateResult, PlayerVolumeParams,
 };
-use sirius_audio_protocol::queue::{QueueAddParams, QueueGetResult};
+use sirius_audio_protocol::queue::{QueueAddParams, QueueGetResult, QueueItem, QueueReorderParams};
 use sirius_audio_protocol::visualizer::{VisualizerSubscribeParams, VisualizerSubscribeResult};
 use sirius_audio_protocol::{EmptyParams, Event};
 
@@ -20,13 +23,33 @@ enum View {
     Queue,
 }
 
+enum RowAction {
+    Play(i64),
+    Toggle(i64),
+    Move(usize, i32),
+}
+
+struct TagEditor {
+    open: bool,
+    track_ids: Vec<i64>,
+    title: String,
+    artist: String,
+    album: String,
+    album_artist: String,
+    track_no: String,
+    disc_no: String,
+    year: String,
+    genre: String,
+    error: Option<String>,
+}
+
 struct Bellatrix {
     client: Option<Client>,
     error: Option<String>,
     view: View,
     search: String,
     tracks: Vec<Track>,
-    queue: Vec<Track>,
+    queue: Vec<QueueItem>,
     current: Option<Track>,
     playing: bool,
     position_ms: i64,
@@ -39,6 +62,8 @@ struct Bellatrix {
     bands: Vec<f32>,
     events: Option<Receiver<Event>>,
     status: String,
+    selected: HashSet<i64>,
+    editor: Option<TagEditor>,
 }
 
 impl Bellatrix {
@@ -62,6 +87,8 @@ impl Bellatrix {
             bands: Vec::new(),
             events: None,
             status: String::new(),
+            selected: HashSet::new(),
+            editor: None,
         };
         app.configure_style(&cc.egui_ctx);
         match Client::connect_default() {
@@ -98,7 +125,7 @@ impl Bellatrix {
         };
         let queue: Result<QueueGetResult, _> = client.call("queue.get", &EmptyParams {});
         if let Ok(queue) = queue {
-            self.queue = queue.items.into_iter().map(|item| item.track).collect();
+            self.queue = queue.items;
         }
         let player: Result<PlayerStateResult, _> =
             client.call("player.state", &PlayerStateParams {});
@@ -328,6 +355,15 @@ impl Bellatrix {
                     .size(12.0)
                     .color(Color32::from_rgb(145, 151, 162)),
             );
+            if self.view == View::Library {
+                ui.add_space(8.0);
+                if ui
+                    .button(format!("Edit tags ({})", self.selected.len()))
+                    .clicked()
+                {
+                    self.open_editor();
+                }
+            }
         });
         if self.view == View::Library {
             ui.horizontal(|ui| {
@@ -342,49 +378,278 @@ impl Bellatrix {
             });
         }
         ui.separator();
-        let tracks = if self.view == View::Library {
-            self.tracks.clone()
-        } else {
-            self.queue.clone()
-        };
         let mut action = None;
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for track in tracks {
-                    let selected = self
-                        .current
-                        .as_ref()
-                        .is_some_and(|current| current.id == track.id);
-                    let response = ui.add(
-                        egui::Button::new(
-                            RichText::new(format!(
-                                "{}\n{} · {}",
-                                track.title.as_deref().unwrap_or("Untitled"),
-                                track.artist.as_deref().unwrap_or("Unknown artist"),
-                                track.album.as_deref().unwrap_or("Unknown album")
-                            ))
-                            .size(13.0)
-                            .color(if selected {
-                                Color32::from_rgb(180, 205, 255)
+        if self.view == View::Library {
+            let tracks = self.tracks.clone();
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for track in tracks {
+                        let selected = self.selected.contains(&track.id)
+                            || self
+                                .current
+                                .as_ref()
+                                .is_some_and(|current| current.id == track.id);
+                        let response = ui.add(
+                            egui::Button::new(
+                                RichText::new(format!(
+                                    "{}\n{} · {}",
+                                    track.title.as_deref().unwrap_or("Untitled"),
+                                    track.artist.as_deref().unwrap_or("Unknown artist"),
+                                    track.album.as_deref().unwrap_or("Unknown album")
+                                ))
+                                .size(13.0)
+                                .color(if selected {
+                                    Color32::from_rgb(180, 205, 255)
+                                } else {
+                                    Color32::from_rgb(225, 228, 233)
+                                }),
+                            )
+                            .fill(if selected {
+                                Color32::from_rgb(32, 40, 55)
                             } else {
-                                Color32::from_rgb(225, 228, 233)
-                            }),
-                        )
-                        .fill(if selected {
-                            Color32::from_rgb(32, 40, 55)
-                        } else {
-                            Color32::TRANSPARENT
-                        })
-                        .min_size(Vec2::new(ui.available_width(), 42.0)),
-                    );
-                    if response.clicked() {
-                        action = Some(track.id);
+                                Color32::TRANSPARENT
+                            })
+                            .min_size(Vec2::new(ui.available_width(), 42.0)),
+                        );
+                        if response.double_clicked() {
+                            action = Some(RowAction::Play(track.id));
+                        } else if response.clicked() {
+                            action = Some(RowAction::Toggle(track.id));
+                        }
                     }
+                });
+        } else {
+            let items = self.queue.clone();
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (index, item) in items.iter().enumerate() {
+                        let selected = self
+                            .current
+                            .as_ref()
+                            .is_some_and(|current| current.id == item.track.id);
+                        ui.horizontal(|ui| {
+                            if ui.small_button("↑").clicked() {
+                                action = Some(RowAction::Move(index, -1));
+                            }
+                            if ui.small_button("↓").clicked() {
+                                action = Some(RowAction::Move(index, 1));
+                            }
+                            let response = ui.add(
+                                egui::Button::new(
+                                    RichText::new(format!(
+                                        "{}\n{} · {}",
+                                        item.track.title.as_deref().unwrap_or("Untitled"),
+                                        item.track.artist.as_deref().unwrap_or("Unknown artist"),
+                                        item.track.album.as_deref().unwrap_or("Unknown album")
+                                    ))
+                                    .size(13.0)
+                                    .color(if selected {
+                                        Color32::from_rgb(180, 205, 255)
+                                    } else {
+                                        Color32::from_rgb(225, 228, 233)
+                                    }),
+                                )
+                                .fill(if selected {
+                                    Color32::from_rgb(32, 40, 55)
+                                } else {
+                                    Color32::TRANSPARENT
+                                })
+                                .min_size(Vec2::new(ui.available_width(), 42.0)),
+                            );
+                            if response.clicked() {
+                                action = Some(RowAction::Play(item.track.id));
+                            }
+                        });
+                    }
+                });
+        }
+        match action {
+            Some(RowAction::Play(track_id)) => self.play(track_id),
+            Some(RowAction::Toggle(track_id)) => {
+                if self.selected.contains(&track_id) {
+                    self.selected.remove(&track_id);
+                } else {
+                    self.selected.insert(track_id);
                 }
+            }
+            Some(RowAction::Move(index, delta)) => self.move_queue(index, delta),
+            None => {}
+        }
+    }
+
+    fn move_queue(&mut self, index: usize, delta: i32) {
+        let target = index as i32 + delta;
+        if target < 0 || target as usize >= self.queue.len() {
+            return;
+        }
+        let mut ids: Vec<i64> = self.queue.iter().map(|item| item.entry_id).collect();
+        ids.swap(index, target as usize);
+        let Some(client) = self.client.as_ref() else {
+            return;
+        };
+        let _: Result<serde_json::Value, _> =
+            client.call("queue.reorder", &QueueReorderParams { entry_ids: ids });
+        self.refresh();
+    }
+
+    fn open_editor(&mut self) {
+        if self.selected.is_empty() {
+            return;
+        }
+        let ids: Vec<i64> = self.selected.iter().copied().collect();
+        let Some(track) = self
+            .tracks
+            .iter()
+            .find(|track| self.selected.contains(&track.id))
+            .cloned()
+        else {
+            return;
+        };
+        self.editor = Some(TagEditor {
+            open: true,
+            track_ids: ids,
+            title: track.title.clone().unwrap_or_default(),
+            artist: track.artist.clone().unwrap_or_default(),
+            album: track.album.clone().unwrap_or_default(),
+            album_artist: track.album_artist.clone().unwrap_or_default(),
+            track_no: track
+                .track_no
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            disc_no: track
+                .disc_no
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            year: track
+                .year
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            genre: track.genre.clone().unwrap_or_default(),
+            error: None,
+        });
+    }
+
+    fn tag_window(&mut self, ctx: &egui::Context) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        let mut apply = false;
+        let mut close = false;
+        let mut open = editor.open;
+        egui::Window::new("Edit tags")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(420.0)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new(format!("{} track(s)", editor.track_ids.len()))
+                        .size(11.0)
+                        .color(Color32::from_rgb(145, 151, 162)),
+                );
+                ui.add_space(8.0);
+                egui::Grid::new("tag-fields")
+                    .num_columns(2)
+                    .spacing([12.0, 8.0])
+                    .show(ui, |ui| {
+                        field(ui, "Title", &mut editor.title);
+                        field(ui, "Artist", &mut editor.artist);
+                        field(ui, "Album", &mut editor.album);
+                        field(ui, "Album artist", &mut editor.album_artist);
+                        field(ui, "Track no", &mut editor.track_no);
+                        field(ui, "Disc no", &mut editor.disc_no);
+                        field(ui, "Year", &mut editor.year);
+                        field(ui, "Genre", &mut editor.genre);
+                    });
+                if let Some(error) = &editor.error {
+                    ui.colored_label(Color32::from_rgb(235, 105, 110), error);
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Apply").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                });
             });
-        if let Some(track_id) = action {
-            self.play(track_id);
+        editor.open = open;
+        if close || !editor.open {
+            self.editor = None;
+            return;
+        }
+        if apply {
+            self.apply_editor();
+        }
+    }
+
+    fn apply_editor(&mut self) {
+        let Some(editor) = self.editor.take() else {
+            return;
+        };
+        let number = |value: &str| -> Result<Option<i64>, String> {
+            if value.trim().is_empty() {
+                Ok(None)
+            } else {
+                value
+                    .trim()
+                    .parse::<i64>()
+                    .map(Some)
+                    .map_err(|_| "numbers only".to_string())
+            }
+        };
+        let (Ok(track_no), Ok(disc_no), Ok(year)) = (
+            number(&editor.track_no),
+            number(&editor.disc_no),
+            number(&editor.year),
+        ) else {
+            self.editor = Some(TagEditor {
+                error: Some("Track, disc and year must be numbers".into()),
+                ..editor
+            });
+            return;
+        };
+        let text = |value: &str| {
+            Some(if value.trim().is_empty() {
+                None
+            } else {
+                Some(value.trim().to_string())
+            })
+        };
+        let params = UpdateTagsParams {
+            track_ids: editor.track_ids.clone(),
+            fields: TagFields {
+                title: text(&editor.title),
+                artist: text(&editor.artist),
+                album: text(&editor.album),
+                album_artist: text(&editor.album_artist),
+                track_no: Some(track_no),
+                disc_no: Some(disc_no),
+                year: Some(year),
+                genre: text(&editor.genre),
+            },
+            cover: None,
+        };
+        let Some(client) = self.client.as_ref() else {
+            return;
+        };
+        match client.call::<UpdateTagsResult>("library.update_tags", &params) {
+            Ok(result) => {
+                self.status = if result.failed.is_empty() {
+                    format!("Updated {} track(s)", result.updated.len())
+                } else {
+                    format!(
+                        "{} updated, {} failed",
+                        result.updated.len(),
+                        result.failed.len()
+                    )
+                };
+                self.selected.clear();
+                self.refresh();
+            }
+            Err(error) => self.status = format!("Tag edit failed: {error}"),
         }
     }
 
@@ -535,6 +800,7 @@ impl eframe::App for Bellatrix {
         ctx.request_repaint_after(Duration::from_millis(50));
         self.ensure_texture(ctx);
         self.drain_events();
+        self.tag_window(ctx);
         if let Some(error) = &self.error {
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.centered_and_justified(|ui| ui.label(RichText::new(error).size(16.0)));
@@ -562,6 +828,16 @@ impl eframe::App for Bellatrix {
             .show(ctx, |ui| self.right_panel(ui));
         egui::CentralPanel::default().show(ctx, |ui| self.center_panel(ui));
     }
+}
+
+fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
+    ui.label(
+        RichText::new(label)
+            .size(12.0)
+            .color(Color32::from_rgb(175, 181, 191)),
+    );
+    ui.add(egui::TextEdit::singleline(value).desired_width(260.0));
+    ui.end_row();
 }
 
 fn parse_hex(value: &str) -> Option<Color32> {

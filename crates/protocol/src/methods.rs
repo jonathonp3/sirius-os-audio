@@ -62,6 +62,8 @@ pub struct Track {
     pub album_artist: Option<String>,
     pub track_no: Option<i64>,
     pub disc_no: Option<i64>,
+    pub year: Option<i64>,
+    pub genre: Option<String>,
     pub duration_ms: i64,
     pub format: String,
     pub sample_rate: i64,

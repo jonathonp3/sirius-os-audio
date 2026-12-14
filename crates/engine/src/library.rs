@@ -106,6 +106,8 @@ impl TrackRow {
             album_artist: self.album_artist.clone(),
             track_no: self.track_no,
             disc_no: self.disc_no,
+            year: self.year,
+            genre: self.genre.clone(),
             duration_ms: self.duration_ms,
             format: self.format.clone(),
             sample_rate: self.sample_rate,

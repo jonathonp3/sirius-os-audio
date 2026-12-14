@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use glib::ControlFlow;
 use libadwaita as adw;
+mod mpris;
 use libadwaita::prelude::*;
 
 use sirius_audio_client::Client;
@@ -64,6 +65,7 @@ fn build_ui(app: &adw::Application) {
             return;
         }
     };
+    mpris::spawn(client.clone());
     let state = Rc::new(RefCell::new(State {
         client: client.clone(),
         current: None,
