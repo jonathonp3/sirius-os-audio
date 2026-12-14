@@ -7,7 +7,7 @@ VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)
 APPDIR=$(mktemp -d)
 chmod 755 "$APPDIR"
 trap 'rm -rf "$APPDIR"' EXIT
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib/sirius-audio" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps" "$APPDIR/usr/share/metainfo"
+mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib/sirius-audio" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps" "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$APPDIR/usr/share/metainfo"
 install -m755 "$TARGET/release/$APP" "$APPDIR/usr/bin/$APP"
 install -m755 "$TARGET/release/sirius-audio" "$APPDIR/usr/lib/sirius-audio/sirius-audio"
 install -m644 "$ROOT/apps/$APP/packaging/org.siriusos.Rigel.desktop" "$APPDIR/usr/share/applications/org.siriusos.Rigel.desktop"
