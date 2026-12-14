@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
@@ -20,6 +21,26 @@ pub enum PlaybackStatus {
     Paused,
 }
 
+#[derive(Clone)]
+pub struct SharedPlayback {
+    pub state: PlayerStateResult,
+    pub updated: Instant,
+}
+
+fn stopped_state() -> SharedPlayback {
+    SharedPlayback {
+        state: PlayerStateResult {
+            state: "stopped".into(),
+            track: None,
+            position_ms: 0,
+            duration_ms: 0,
+            volume: 0.8,
+            device: None,
+        },
+        updated: Instant::now(),
+    }
+}
+
 pub struct PlaybackEngine {
     _stream: Option<OutputStream>,
     handle: Option<OutputStreamHandle>,
@@ -35,6 +56,8 @@ pub struct PlaybackEngine {
     started: Option<Instant>,
     device: Option<String>,
     null_mode: bool,
+    shared: Arc<Mutex<SharedPlayback>>,
+    tap: crate::visualizer::PcmTap,
 }
 
 impl Default for PlaybackEngine {
@@ -65,6 +88,8 @@ impl PlaybackEngine {
             started: None,
             device,
             null_mode: false,
+            shared: Arc::new(Mutex::new(stopped_state())),
+            tap: crate::visualizer::new_tap(),
         }
     }
 
@@ -85,6 +110,8 @@ impl PlaybackEngine {
             started: None,
             device: None,
             null_mode: true,
+            shared: Arc::new(Mutex::new(stopped_state())),
+            tap: crate::visualizer::new_tap(),
         }
     }
 
@@ -120,7 +147,10 @@ impl PlaybackEngine {
             } else {
                 Box::new(decoder)
             };
-            sink.append(source);
+            sink.append(TapSource {
+                inner: source,
+                tap: self.tap.clone(),
+            });
             sink.set_volume(self.volume as f32);
             sink.play();
             self.sink = Some(sink);
@@ -128,6 +158,7 @@ impl PlaybackEngine {
         self.status = PlaybackStatus::Playing;
         self.started = Some(Instant::now() - Duration::from_millis(self.position_ms as u64));
         self.paused_at = None;
+        self.sync_shared();
         Ok(())
     }
 
@@ -139,6 +170,7 @@ impl PlaybackEngine {
             self.status = PlaybackStatus::Paused;
             self.paused_at = Some(Instant::now());
         }
+        self.sync_shared();
     }
 
     pub fn resume(&mut self) {
@@ -153,6 +185,7 @@ impl PlaybackEngine {
             }
             self.paused_at = None;
         }
+        self.sync_shared();
     }
 
     pub fn toggle(&mut self) {
@@ -172,6 +205,7 @@ impl PlaybackEngine {
         self.base_ms = 0;
         self.started = None;
         self.paused_at = None;
+        self.sync_shared();
     }
 
     pub fn seek(&mut self, position_ms: i64) -> Result<i64> {
@@ -237,6 +271,7 @@ impl PlaybackEngine {
         if let Some(sink) = &self.sink {
             sink.set_volume(self.volume as f32);
         }
+        self.sync_shared();
         self.volume
     }
 
@@ -256,7 +291,18 @@ impl PlaybackEngine {
         self.position_ms
     }
 
-    pub fn state(&self) -> PlayerStateResult {
+    pub fn shared(&self) -> Arc<Mutex<SharedPlayback>> {
+        self.shared.clone()
+    }
+
+    fn sync_shared(&self) {
+        if let Ok(mut shared) = self.shared.lock() {
+            shared.state = self.current_state();
+            shared.updated = Instant::now();
+        }
+    }
+
+    fn current_state(&self) -> PlayerStateResult {
         let status = if self.status == PlaybackStatus::Playing
             && self.sink.as_ref().is_some_and(Sink::empty)
         {
@@ -279,12 +325,21 @@ impl PlaybackEngine {
         }
     }
 
+    pub fn state(&self) -> PlayerStateResult {
+        self.sync_shared();
+        self.current_state()
+    }
+
     pub fn track(&self) -> Option<&Track> {
         self.track.as_ref()
     }
 
     pub fn path(&self) -> Option<&str> {
         self.path.as_deref()
+    }
+
+    pub fn tap(&self) -> crate::visualizer::PcmTap {
+        self.tap.clone()
     }
 
     pub fn devices() -> Vec<AudioDevice> {
@@ -306,6 +361,44 @@ impl PlaybackEngine {
                     .collect()
             })
             .unwrap_or_default()
+    }
+}
+
+struct TapSource<S> {
+    inner: S,
+    tap: crate::visualizer::PcmTap,
+}
+
+impl<S: Iterator<Item = i16>> Iterator for TapSource<S> {
+    type Item = i16;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let sample = self.inner.next()?;
+        if let Ok(mut tap) = self.tap.lock() {
+            tap.push_back(sample as f32 / 32768.0);
+            while tap.len() > 4096 {
+                tap.pop_front();
+            }
+        }
+        Some(sample)
+    }
+}
+
+impl<S: Source<Item = i16>> Source for TapSource<S> {
+    fn current_frame_len(&self) -> Option<usize> {
+        self.inner.current_frame_len()
+    }
+
+    fn channels(&self) -> u16 {
+        self.inner.channels()
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.inner.sample_rate()
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        self.inner.total_duration()
     }
 }
 

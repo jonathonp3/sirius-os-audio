@@ -38,6 +38,9 @@ use sirius_audio_protocol::queue::{
 use sirius_audio_protocol::system::{
     HelloParams, HelloResult, SystemShutdownParams, SystemStatusResult,
 };
+use sirius_audio_protocol::visualizer::{
+    VisualizerSubscribeParams, VisualizerSubscribeResult, VisualizerUnsubscribeParams,
+};
 use sirius_audio_protocol::{Error, OkResult, Request, Response};
 
 use crate::library;
@@ -93,9 +96,74 @@ pub fn serve(db: &Path, socket: &Path) -> Result<()> {
 
 fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
     let reader = BufReader::new(stream.try_clone()?);
-    let mut writer = stream;
+    let writer = Arc::new(Mutex::new(stream));
     let mut hello = false;
     let mut playback = PlaybackEngine::new();
+    let subscription = Arc::new(Mutex::new(None::<usize>));
+    let timer_subscription = subscription.clone();
+    let timer_tap = playback.tap();
+    let timer_stop = Arc::new(AtomicBool::new(false));
+    let timer_hello = Arc::new(AtomicBool::new(false));
+    let shared = playback.shared();
+    let timer_writer = writer.clone();
+    let timer_stop_flag = timer_stop.clone();
+    let timer_hello_flag = timer_hello.clone();
+    std::thread::spawn(move || {
+        let mut last_state = String::new();
+        while !timer_stop_flag.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(250));
+            if !timer_hello_flag.load(Ordering::SeqCst) {
+                continue;
+            }
+            let snapshot = match shared.lock() {
+                Ok(snapshot) => snapshot.clone(),
+                Err(_) => return,
+            };
+            let mut state = snapshot.state;
+            if state.state == "playing" {
+                state.position_ms = (state.position_ms
+                    + snapshot.updated.elapsed().as_millis() as i64)
+                    .min(state.duration_ms.max(state.position_ms));
+            }
+            let position = json!({
+                "jsonrpc": "2.0",
+                "method": "player.position",
+                "params": { "position_ms": state.position_ms, "duration_ms": state.duration_ms }
+            });
+            if !send_value(&timer_writer, &position) {
+                return;
+            }
+            if state.state != last_state {
+                let changed = json!({
+                    "jsonrpc": "2.0",
+                    "method": "player.state",
+                    "params": {
+                        "state": state.state,
+                        "track": state.track,
+                        "position_ms": state.position_ms,
+                        "duration_ms": state.duration_ms,
+                        "volume": state.volume
+                    }
+                });
+                if !send_value(&timer_writer, &changed) {
+                    return;
+                }
+                last_state = state.state;
+            }
+            let bands_count = timer_subscription.lock().ok().and_then(|value| *value);
+            if let Some(count) = bands_count {
+                let bands = crate::visualizer::bands(&timer_tap, count);
+                let event = json!({
+                    "jsonrpc": "2.0",
+                    "method": "visualizer.bands",
+                    "params": { "subscription_id": 1, "bands": bands }
+                });
+                if !send_value(&timer_writer, &event) {
+                    return;
+                }
+            }
+        }
+    });
     for line in reader.lines() {
         let line = line?;
         if line.trim().is_empty() {
@@ -114,8 +182,9 @@ fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
                         data: None,
                     }),
                 };
-                writeln!(writer, "{}", serde_json::to_string(&response)?)?;
-                writer.flush()?;
+                if !send_value(&writer, &serde_json::to_value(&response)?) {
+                    break;
+                }
                 continue;
             }
         };
@@ -130,12 +199,29 @@ fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
                     data: None,
                 }),
             };
-            writeln!(writer, "{}", serde_json::to_string(&response)?)?;
-            writer.flush()?;
+            if !send_value(&writer, &serde_json::to_value(&response)?) {
+                break;
+            }
             continue;
         }
         let params = request.params.unwrap_or_else(|| json!({}));
-        let (result, error) = match dispatch(&server, &request.method, &params, &mut playback) {
+        if request.method == "library.scan" {
+            let _ = send_value(
+                &writer,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "scan",
+                    "params": { "state": "running", "scan_id": 0, "files_seen": 0, "tracks_added": 0, "errors": 0 }
+                }),
+            );
+        }
+        let (result, error) = match dispatch(
+            &server,
+            &request.method,
+            &params,
+            &mut playback,
+            &subscription,
+        ) {
             Ok(value) => (Some(value), None),
             Err(RpcError { code, message }) => (
                 None,
@@ -148,9 +234,25 @@ fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
         };
         if request.method == "system.hello" && error.is_none() {
             hello = true;
+            timer_hello.store(true, Ordering::SeqCst);
         }
         if request.method == "system.shutdown" && error.is_none() {
             server.stop.store(true, Ordering::SeqCst);
+        }
+        if request.method == "library.scan" && error.is_none() {
+            let scan_id = result
+                .as_ref()
+                .and_then(|value| value.get("scan_id"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let _ = send_value(
+                &writer,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "scan",
+                    "params": { "state": "complete", "scan_id": scan_id, "files_seen": 0, "tracks_added": 0, "errors": 0 }
+                }),
+            );
         }
         let response = Response {
             jsonrpc: "2.0".into(),
@@ -158,13 +260,25 @@ fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
             result,
             error,
         };
-        writeln!(writer, "{}", serde_json::to_string(&response)?)?;
-        writer.flush()?;
+        if !send_value(&writer, &serde_json::to_value(&response)?) {
+            break;
+        }
         if server.stop.load(Ordering::SeqCst) {
             break;
         }
     }
+    timer_stop.store(true, Ordering::SeqCst);
     Ok(())
+}
+
+fn send_value(writer: &Arc<Mutex<UnixStream>>, value: &Value) -> bool {
+    let Ok(mut writer) = writer.lock() else {
+        return false;
+    };
+    if writeln!(writer, "{value}").is_err() {
+        return false;
+    }
+    writer.flush().is_ok()
 }
 
 struct RpcError {
@@ -193,6 +307,7 @@ fn dispatch(
     method: &str,
     params: &Value,
     playback: &mut PlaybackEngine,
+    subscription: &Arc<Mutex<Option<usize>>>,
 ) -> std::result::Result<Value, RpcError> {
     let conn = server
         .conn
@@ -553,6 +668,24 @@ fn dispatch(
                 APPLICATION_ERROR,
                 "output device selection is not implemented in this build",
             ));
+        }
+        "visualizer.subscribe" => {
+            let params: VisualizerSubscribeParams = decode(params)?;
+            let bands = params.bands.unwrap_or(64).clamp(8, 128) as usize;
+            if let Ok(mut subscription) = subscription.lock() {
+                *subscription = Some(bands);
+            }
+            serde_json::to_value(VisualizerSubscribeResult {
+                subscription_id: 1,
+                bands: bands as i64,
+            })
+        }
+        "visualizer.unsubscribe" => {
+            let _: VisualizerUnsubscribeParams = decode(params)?;
+            if let Ok(mut subscription) = subscription.lock() {
+                *subscription = None;
+            }
+            serde_json::to_value(OkResult { ok: true })
         }
         _ => {
             return Err(RpcError::new(

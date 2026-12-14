@@ -8,5 +8,6 @@ pub mod playback;
 pub mod playlist;
 pub mod queue;
 pub mod tags;
+pub mod visualizer;
 
 pub use error::{EngineError, Result};
