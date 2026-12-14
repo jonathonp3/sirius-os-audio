@@ -32,3 +32,14 @@ jobs:
             dist/Rigel-*.AppImage.zsync
             dist/Rigel-*.AppImage.sha256
           overwrite_files: true
+      - name: Prune older Rigel assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          for asset in $(gh release view latest --json assets --jq '.assets[].name'); do
+            case "$asset" in
+              "Rigel-${VERSION}.AppImage"|"Rigel-${VERSION}.AppImage.zsync"|"Rigel-${VERSION}.AppImage.sha256") ;;
+              Rigel-*.AppImage|Rigel-*.AppImage.*) gh release delete-asset latest "$asset" -y || true ;;
+            esac
+          done
