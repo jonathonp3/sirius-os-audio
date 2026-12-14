@@ -144,6 +144,7 @@ fn build_ui(app: &adw::Application) {
     now_card.add_css_class("now-card");
     now_card.set_width_request(360);
     now_card.set_valign(gtk::Align::Start);
+    now_card.set_halign(gtk::Align::Center);
     now_card.append(&art);
     now_card.append(&title);
     now_card.append(&artist);
@@ -199,8 +200,27 @@ fn build_ui(app: &adw::Application) {
     overlay.add_overlay(&content);
 
     let header = adw::HeaderBar::new();
+    let playlist_toggle = gtk::ToggleButton::builder()
+        .icon_name("view-list-symbolic")
+        .active(true)
+        .tooltip_text("Hide playlist")
+        .build();
+    playlist_toggle.add_css_class("flat");
+    header.pack_start(&playlist_toggle);
     let title_widget = adw::WindowTitle::new("Rigel", "Sirius Audio");
     header.set_title_widget(Some(&title_widget));
+    let queue_for_toggle = right.clone();
+    let now_for_toggle = now_card.clone();
+    playlist_toggle.connect_toggled(move |button| {
+        let visible = button.is_active();
+        queue_for_toggle.set_visible(visible);
+        now_for_toggle.set_hexpand(!visible);
+        button.set_tooltip_text(Some(if visible {
+            "Hide playlist"
+        } else {
+            "Show playlist"
+        }));
+    });
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&overlay));
