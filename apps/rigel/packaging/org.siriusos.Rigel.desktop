@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Rigel
+GenericName=Music Player
+Comment=Play music from the Sirius Audio library
+Exec=rigel
+Icon=org.siriusos.Rigel
+Terminal=false
+StartupNotify=true
+StartupWMClass=org.siriusos.Rigel
+Categories=AudioVideo;Audio;Player;Music;
+Keywords=music;player;audio;queue;playlist;

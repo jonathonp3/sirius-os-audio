@@ -1,0 +1,32 @@
+name: Bellatrix AppImage
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/bellatrix/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/rigel-appimage.yml'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libasound2-dev pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev zsync
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p bellatrix -p sirius-audio-engine
+      - run: bash apps/bellatrix/packaging/package-appimage.sh
+      - run: sha256sum dist/Bellatrix-*.AppImage > dist/Bellatrix-*.AppImage.sha256
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          files: |
+            dist/Bellatrix-*.AppImage
+            dist/Bellatrix-*.AppImage.zsync
+            dist/Bellatrix-*.AppImage.sha256
+          overwrite_files: true

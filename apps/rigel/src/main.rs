@@ -48,6 +48,10 @@ struct Ui {
 }
 
 fn main() -> glib::ExitCode {
+    if std::env::args().any(|arg| arg == "--version") {
+        println!("rigel {}", env!("CARGO_PKG_VERSION"));
+        return glib::ExitCode::SUCCESS;
+    }
     let app = adw::Application::builder()
         .application_id("org.siriusos.Rigel")
         .build();

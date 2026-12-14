@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.siriusos.Bellatrix</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Bellatrix</name>
+  <summary>Music library workspace for Sirius Audio</summary>
+  <description>
+    <p>Bellatrix is the native egui workspace for browsing the Sirius Audio library, editing tags, managing the queue and viewing the spectrum visualizer.</p>
+  </description>
+  <launchable type="desktop-id">org.siriusos.Bellatrix.desktop</launchable>
+  <provides>
+    <binary>bellatrix</binary>
+  </provides>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Music</category>
+    <category>Utility</category>
+  </categories>
+  <releases>
+    <release version="0.1.0" date="2026-12-14">
+      <description><p>Initial native egui library workspace.</p></description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>
