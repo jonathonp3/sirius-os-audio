@@ -1,5 +1,6 @@
 //! Playback transport built on symphonia/cpal through rodio.
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
@@ -58,6 +59,8 @@ pub struct PlaybackEngine {
     null_mode: bool,
     shared: Arc<Mutex<SharedPlayback>>,
     tap: crate::visualizer::PcmTap,
+    sequence: Arc<Mutex<(Option<Track>, i64)>>,
+    crossfade_ms: i64,
 }
 
 impl Default for PlaybackEngine {
@@ -90,6 +93,8 @@ impl PlaybackEngine {
             null_mode: false,
             shared: Arc::new(Mutex::new(stopped_state())),
             tap: crate::visualizer::new_tap(),
+            sequence: Arc::new(Mutex::new((None, 0))),
+            crossfade_ms: 0,
         }
     }
 
@@ -112,15 +117,9 @@ impl PlaybackEngine {
             null_mode: true,
             shared: Arc::new(Mutex::new(stopped_state())),
             tap: crate::visualizer::new_tap(),
+            sequence: Arc::new(Mutex::new((None, 0))),
+            crossfade_ms: 0,
         }
-    }
-
-    pub fn play(&mut self, track: Track, path: &Path) -> Result<()> {
-        self.play_at(track, path, 0)
-    }
-
-    pub fn play_from(&mut self, track: Track, path: &Path, offset_ms: i64) -> Result<()> {
-        self.play_at(track, path, offset_ms)
     }
 
     pub fn restore_position(&mut self, position_ms: i64) {
@@ -129,16 +128,60 @@ impl PlaybackEngine {
         self.sync_shared();
     }
 
-    fn play_at(&mut self, track: Track, path: &Path, offset_ms: i64) -> Result<()> {
-        if !path.is_file() {
-            return Err(EngineError::InvalidPath(path.display().to_string()));
+    pub fn play(&mut self, track: Track, path: &Path) -> Result<()> {
+        self.play_queue(vec![(track, path.to_path_buf())], 0)
+    }
+
+    pub fn play_from(&mut self, track: Track, path: &Path, offset_ms: i64) -> Result<()> {
+        self.play_queue(vec![(track, path.to_path_buf())], offset_ms)
+    }
+
+    pub fn set_crossfade(&mut self, crossfade_ms: i64) {
+        self.crossfade_ms = crossfade_ms.clamp(0, 12_000);
+    }
+
+    pub fn crossfade_ms(&self) -> i64 {
+        self.crossfade_ms
+    }
+
+    /// Preload a sequence and let the source hand off gaplessly or crossfade.
+    pub fn play_queue(
+        &mut self,
+        tracks: Vec<(Track, std::path::PathBuf)>,
+        offset_ms: i64,
+    ) -> Result<()> {
+        if tracks.is_empty() {
+            return Err(EngineError::InvalidPath("empty playback queue".into()));
+        }
+        for (_, path) in &tracks {
+            if !path.is_file() {
+                return Err(EngineError::InvalidPath(path.display().to_string()));
+            }
         }
         self.stop();
-        self.duration_ms = track.duration_ms;
-        self.position_ms = offset_ms.clamp(0, track.duration_ms.max(0));
-        self.base_ms = self.position_ms;
-        self.path = Some(path.display().to_string());
-        self.track = Some(track);
+        let mut starts = VecDeque::new();
+        for (index, (track, path)) in tracks.iter().enumerate() {
+            let file = File::open(path)?;
+            let decoder = Decoder::new(BufReader::new(file)).map_err(|error| {
+                EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
+            })?;
+            let source: Box<dyn Source<Item = i16> + Send> = if index == 0 && offset_ms > 0 {
+                Box::new(decoder.skip_duration(Duration::from_millis(offset_ms as u64)))
+            } else {
+                Box::new(decoder)
+            };
+            starts.push_back(SequenceStart {
+                track: track.clone(),
+                source,
+                duration_ms: track.duration_ms,
+            });
+        }
+        let first = tracks[0].0.clone();
+        self.duration_ms = first.duration_ms;
+        self.position_ms = offset_ms.clamp(0, first.duration_ms.max(0));
+        self.track = Some(first.clone());
+        self.path = Some(tracks[0].1.display().to_string());
+        *self.sequence.lock().unwrap() = (Some(first), self.duration_ms);
         if !self.null_mode {
             let handle = self.handle.as_ref().ok_or_else(|| {
                 EngineError::Audio(crate::audio::AudioError::DeviceError(
@@ -148,17 +191,14 @@ impl PlaybackEngine {
             let sink = Sink::try_new(handle).map_err(|error| {
                 EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
             })?;
-            let file = File::open(path)?;
-            let decoder = Decoder::new(BufReader::new(file)).map_err(|error| {
-                EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
-            })?;
-            let source: Box<dyn Source<Item = i16> + Send> = if self.position_ms > 0 {
-                Box::new(decoder.skip_duration(Duration::from_millis(self.position_ms as u64)))
-            } else {
-                Box::new(decoder)
-            };
+            let sequence = SequenceSource::new(
+                starts,
+                self.crossfade_ms,
+                self.shared.clone(),
+                self.sequence.clone(),
+            );
             sink.append(TapSource {
-                inner: source,
+                inner: sequence,
                 tap: self.tap.clone(),
             });
             sink.set_volume(self.volume as f32);
@@ -167,6 +207,7 @@ impl PlaybackEngine {
         }
         self.status = PlaybackStatus::Playing;
         self.started = Some(Instant::now() - Duration::from_millis(self.position_ms as u64));
+        self.base_ms = self.position_ms;
         self.paused_at = None;
         self.sync_shared();
         Ok(())
@@ -227,7 +268,7 @@ impl PlaybackEngine {
             {
                 if let (Some(track), Some(path)) = (self.track.clone(), self.path.clone()) {
                     let was_paused = self.status == PlaybackStatus::Paused;
-                    self.play_at(track, Path::new(&path), position_ms)?;
+                    self.play_from(track, Path::new(&path), position_ms)?;
                     if was_paused {
                         self.pause();
                     }
@@ -268,7 +309,7 @@ impl PlaybackEngine {
         self.handle = Some(handle);
         self.device = Some(name.to_string());
         if let (Some(track), Some(path)) = (track, path) {
-            self.play_at(track, Path::new(&path), position)?;
+            self.play_from(track, Path::new(&path), position)?;
             if was_paused {
                 self.pause();
             }
@@ -286,13 +327,19 @@ impl PlaybackEngine {
     }
 
     pub fn position_ms(&self) -> i64 {
+        let sequence_duration = self
+            .sequence
+            .lock()
+            .map(|value| value.1)
+            .unwrap_or(self.duration_ms)
+            .max(self.duration_ms);
         if self.sink.as_ref().is_some_and(Sink::empty) && self.status == PlaybackStatus::Playing {
-            return self.duration_ms.max(self.position_ms);
+            return sequence_duration.max(self.position_ms);
         }
         if self.status == PlaybackStatus::Playing {
             if let Some(sink) = &self.sink {
                 return (self.base_ms + sink.get_pos().as_millis() as i64)
-                    .min(self.duration_ms.max(0));
+                    .min(sequence_duration.max(0));
             }
             if let Some(started) = self.started {
                 return (started.elapsed().as_millis() as i64).min(self.duration_ms.max(0));
@@ -374,6 +421,216 @@ impl PlaybackEngine {
     }
 }
 
+struct SequenceStart {
+    track: Track,
+    source: Box<dyn Source<Item = i16> + Send>,
+    duration_ms: i64,
+}
+
+struct SequenceState {
+    start: SequenceStart,
+    sample_rate: u32,
+    channels: u16,
+    samples_played: u64,
+    samples_total: u64,
+}
+
+struct SequenceSource {
+    starts: VecDeque<SequenceStart>,
+    current: Option<SequenceState>,
+    next: Option<SequenceState>,
+    crossfade_ms: i64,
+    crossfade_samples: u64,
+    fade_samples: u64,
+    shared: Arc<Mutex<SharedPlayback>>,
+    sequence: Arc<Mutex<(Option<Track>, i64)>>,
+}
+
+impl SequenceSource {
+    fn new(
+        starts: VecDeque<SequenceStart>,
+        crossfade_ms: i64,
+        shared: Arc<Mutex<SharedPlayback>>,
+        sequence: Arc<Mutex<(Option<Track>, i64)>>,
+    ) -> Self {
+        Self {
+            starts,
+            current: None,
+            next: None,
+            crossfade_ms,
+            crossfade_samples: 0,
+            fade_samples: 0,
+            shared,
+            sequence,
+        }
+    }
+
+    fn activate(&mut self) -> bool {
+        let Some(start) = self.starts.pop_front() else {
+            return false;
+        };
+        let sample_rate = start.source.sample_rate().max(1);
+        let channels = start.source.channels().max(1);
+        let samples_total = if start.duration_ms > 0 {
+            (start.duration_ms as u64 * sample_rate as u64 * channels as u64) / 1000
+        } else {
+            0
+        };
+        let track = start.track.clone();
+        let duration = start.duration_ms;
+        self.crossfade_samples =
+            (self.crossfade_ms.max(0) as u64 * sample_rate as u64 * channels as u64) / 1000;
+        self.current = Some(SequenceState {
+            start,
+            sample_rate,
+            channels,
+            samples_played: 0,
+            samples_total,
+        });
+        if let Ok(mut sequence) = self.sequence.lock() {
+            *sequence = (Some(track.clone()), duration);
+        }
+        if let Ok(mut shared) = self.shared.lock() {
+            shared.state.track = Some(track);
+            shared.state.duration_ms = duration;
+            shared.state.position_ms = 0;
+            shared.updated = Instant::now();
+        }
+        true
+    }
+}
+
+impl Iterator for SequenceSource {
+    type Item = i16;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if self.current.is_none() && !self.activate() {
+                return None;
+            }
+            // Prepare the next source once the current one is within the fade window.
+            if self.next.is_none() && !self.starts.is_empty() {
+                let Some(current) = &self.current else {
+                    continue;
+                };
+                let remaining = current.samples_total.saturating_sub(current.samples_played);
+                if self.crossfade_samples > 0 && remaining <= self.crossfade_samples {
+                    let Some(start) = self.starts.pop_front() else {
+                        continue;
+                    };
+                    let sample_rate = start.source.sample_rate().max(1);
+                    let channels = start.source.channels().max(1);
+                    let samples_total =
+                        (start.duration_ms.max(0) as u64 * sample_rate as u64 * channels as u64)
+                            / 1000;
+                    self.next = Some(SequenceState {
+                        start,
+                        sample_rate,
+                        channels,
+                        samples_played: 0,
+                        samples_total,
+                    });
+                }
+            }
+            let Some(current) = self.current.as_mut() else {
+                continue;
+            };
+            let sample = current.start.source.next();
+            let Some(sample) = sample else {
+                self.current = self.next.take().or_else(|| {
+                    let start = self.starts.pop_front()?;
+                    let sample_rate = start.source.sample_rate().max(1);
+                    let channels = start.source.channels().max(1);
+                    let samples_total =
+                        start.duration_ms.max(0) as u64 * sample_rate as u64 * channels as u64
+                            / 1000;
+                    Some(SequenceState {
+                        start,
+                        sample_rate,
+                        channels,
+                        samples_played: 0,
+                        samples_total,
+                    })
+                });
+                self.fade_samples = 0;
+                if self.current.is_some() {
+                    let track = self.current.as_ref().map(|state| state.start.track.clone());
+                    let duration = self
+                        .current
+                        .as_ref()
+                        .map(|state| state.start.duration_ms)
+                        .unwrap_or(0);
+                    if let Ok(mut sequence) = self.sequence.lock() {
+                        *sequence = (track.clone(), duration);
+                    }
+                    if let Ok(mut shared) = self.shared.lock() {
+                        shared.state.track = track;
+                        shared.state.duration_ms = duration;
+                        shared.state.position_ms = 0;
+                        shared.updated = Instant::now();
+                    }
+                }
+                continue;
+            };
+            current.samples_played += current.channels as u64;
+            let mut mixed = sample as f32;
+            if let Some(next) = self.next.as_mut() {
+                if self.crossfade_samples > 0 {
+                    let progress =
+                        (self.fade_samples as f32 / self.crossfade_samples as f32).clamp(0.0, 1.0);
+                    if let Some(next_sample) = next.start.source.next() {
+                        next.samples_played += next.channels as u64;
+                        mixed = mixed * (1.0 - progress) + (next_sample as f32) * progress;
+                        self.fade_samples += current.channels as u64;
+                        if self.fade_samples >= self.crossfade_samples {
+                            self.current = self.next.take();
+                            self.fade_samples = 0;
+                            if let Some(current) = &self.current {
+                                let track = Some(current.start.track.clone());
+                                let duration = current.start.duration_ms;
+                                if let Ok(mut sequence) = self.sequence.lock() {
+                                    *sequence = (track.clone(), duration);
+                                }
+                                if let Ok(mut shared) = self.shared.lock() {
+                                    shared.state.track = track;
+                                    shared.state.duration_ms = duration;
+                                    shared.state.position_ms = 0;
+                                    shared.updated = Instant::now();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return Some(mixed.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
+        }
+    }
+}
+
+impl Source for SequenceSource {
+    fn current_frame_len(&self) -> Option<usize> {
+        None
+    }
+
+    fn channels(&self) -> u16 {
+        self.current
+            .as_ref()
+            .map(|state| state.channels)
+            .unwrap_or(2)
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.current
+            .as_ref()
+            .map(|state| state.sample_rate)
+            .unwrap_or(44_100)
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        None
+    }
+}
+
 struct TapSource<S> {
     inner: S,
     tap: crate::visualizer::PcmTap,
@@ -410,6 +667,111 @@ impl<S: Source<Item = i16>> Source for TapSource<S> {
     fn total_duration(&self) -> Option<Duration> {
         self.inner.total_duration()
     }
+}
+
+#[test]
+fn sequence_is_gapless_without_crossfade() {
+    use rodio::buffer::SamplesBuffer;
+    let shared = Arc::new(Mutex::new(stopped_state()));
+    let sequence = Arc::new(Mutex::new((None, 0)));
+    let track = |id: i64| Track {
+        id,
+        path: format!("{id}"),
+        title: None,
+        artist: None,
+        album: None,
+        album_artist: None,
+        track_no: None,
+        disc_no: None,
+        duration_ms: 100,
+        format: "wav".into(),
+        sample_rate: 8000,
+        channels: 1,
+        bitrate: 0,
+        missing: false,
+        art_id: None,
+    };
+    let mut starts = VecDeque::new();
+    starts.push_back(SequenceStart {
+        track: track(1),
+        source: Box::new(SamplesBuffer::new(1, 8000, vec![1i16; 800])),
+        duration_ms: 100,
+    });
+    starts.push_back(SequenceStart {
+        track: track(2),
+        source: Box::new(SamplesBuffer::new(1, 8000, vec![2i16; 800])),
+        duration_ms: 100,
+    });
+    let mut source = SequenceSource::new(starts, 0, shared, sequence.clone());
+    let samples: Vec<i16> = source.by_ref().take(2000).collect();
+    assert_eq!(samples.len(), 1600);
+    assert_eq!(samples[0], 1);
+    assert_eq!(samples[800], 2);
+    assert_eq!(
+        sequence.lock().unwrap().0.as_ref().map(|track| track.id),
+        Some(2)
+    );
+}
+
+#[test]
+fn sequence_crossfades_and_advances_track() {
+    use rodio::buffer::SamplesBuffer;
+    let shared = Arc::new(Mutex::new(stopped_state()));
+    let sequence = Arc::new(Mutex::new((None, 0)));
+    let first = Track {
+        id: 1,
+        path: "one".into(),
+        title: None,
+        artist: None,
+        album: None,
+        album_artist: None,
+        track_no: None,
+        disc_no: None,
+        duration_ms: 100,
+        format: "wav".into(),
+        sample_rate: 8000,
+        channels: 1,
+        bitrate: 0,
+        missing: false,
+        art_id: None,
+    };
+    let second = Track {
+        id: 2,
+        path: "two".into(),
+        title: None,
+        artist: None,
+        album: None,
+        album_artist: None,
+        track_no: None,
+        disc_no: None,
+        duration_ms: 100,
+        format: "wav".into(),
+        sample_rate: 8000,
+        channels: 1,
+        bitrate: 0,
+        missing: false,
+        art_id: None,
+    };
+    let mut starts = VecDeque::new();
+    starts.push_back(SequenceStart {
+        track: first,
+        source: Box::new(SamplesBuffer::new(1, 8000, vec![100i16; 800])),
+        duration_ms: 100,
+    });
+    starts.push_back(SequenceStart {
+        track: second,
+        source: Box::new(SamplesBuffer::new(1, 8000, vec![200i16; 800])),
+        duration_ms: 100,
+    });
+    let mut source = SequenceSource::new(starts, 50, shared.clone(), sequence.clone());
+    let samples: Vec<i16> = source.by_ref().take(2000).collect();
+    assert_eq!(samples.len(), 1200);
+    assert!(samples.contains(&100));
+    assert!(samples.contains(&200));
+    assert_eq!(
+        sequence.lock().unwrap().0.as_ref().map(|track| track.id),
+        Some(2)
+    );
 }
 
 #[cfg(test)]

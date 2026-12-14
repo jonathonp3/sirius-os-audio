@@ -115,6 +115,15 @@ fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
         ) {
             let _ = playback.set_device(&device);
         }
+        if let Ok(value) = conn.query_row(
+            "SELECT value FROM settings WHERE key = 'crossfade_ms'",
+            [],
+            |row| row.get::<_, String>(0),
+        ) {
+            if let Ok(ms) = value.parse::<i64>() {
+                playback.set_crossfade(ms);
+            }
+        }
     }
     let subscription = Arc::new(Mutex::new(None::<usize>));
     let timer_subscription = subscription.clone();
@@ -596,9 +605,38 @@ fn dispatch(
             } else {
                 0
             };
-            player
-                .play_from(track.clone(), Path::new(&track.path), offset)
-                .map_err(internal)?;
+            let snapshot = queue::queue_snapshot(&conn).map_err(internal)?;
+            let items: Vec<(sirius_audio_protocol::methods::Track, std::path::PathBuf)> =
+                match snapshot
+                    .result
+                    .items
+                    .iter()
+                    .position(|item| item.track_id == track.id)
+                {
+                    Some(start) => snapshot
+                        .result
+                        .items
+                        .iter()
+                        .skip(start)
+                        .take(20)
+                        .map(|item| {
+                            (
+                                item.track.clone(),
+                                std::path::PathBuf::from(&item.track.path),
+                            )
+                        })
+                        .collect(),
+                    None => vec![(track.clone(), std::path::PathBuf::from(&track.path))],
+                };
+            player.play_queue(items, offset).map_err(internal)?;
+            if let Some(item) = snapshot
+                .result
+                .items
+                .iter()
+                .find(|item| item.track_id == track.id)
+            {
+                queue::queue_set_current(&conn, item.entry_id).map_err(internal)?;
+            }
             persist_position(&conn, player);
             serde_json::to_value(PlayerPlayResult {
                 state: player.state().state,
@@ -701,6 +739,21 @@ fn dispatch(
                     is_default: false,
                 },
             })
+        }
+        "player.set_crossfade" => {
+            let ms = params
+                .get("crossfade_ms")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| RpcError::new(INVALID_PARAMS, "crossfade_ms is required"))?;
+            let player = &mut *playback;
+            player.set_crossfade(ms);
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('crossfade_ms', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![player.crossfade_ms().to_string()],
+            )
+            .map_err(|error| RpcError::new(INTERNAL_ERROR, error.to_string()))?;
+            serde_json::to_value(json!({ "crossfade_ms": player.crossfade_ms() }))
         }
         "visualizer.subscribe" => {
             let params: VisualizerSubscribeParams = decode(params)?;
