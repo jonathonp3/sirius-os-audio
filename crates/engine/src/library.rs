@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
 use crate::error::{EngineError, Result};
+use sirius_audio_protocol::methods::Track;
 
 pub const SUPPORTED_EXTENSIONS: &[&str] = &["flac", "mp3", "ogg", "opus", "wav", "m4a", "aac"];
 
@@ -72,6 +73,28 @@ pub struct TrackRow {
     pub bitrate: i64,
     pub missing: bool,
     pub art_hash: Option<String>,
+}
+
+impl TrackRow {
+    pub fn to_track(&self) -> Track {
+        Track {
+            id: self.id,
+            path: self.path.clone(),
+            title: self.title.clone(),
+            artist: self.artist.clone(),
+            album: self.album.clone(),
+            album_artist: self.album_artist.clone(),
+            track_no: self.track_no,
+            disc_no: self.disc_no,
+            duration_ms: self.duration_ms,
+            format: self.format.clone(),
+            sample_rate: self.sample_rate,
+            channels: self.channels,
+            bitrate: self.bitrate,
+            missing: self.missing,
+            art_id: self.art_hash.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -485,6 +508,47 @@ mod tests {
         let artists = artists(&conn, "", 10, 0).unwrap();
         assert_eq!(artists.total, 2);
         assert_eq!(artists.artists[0].track_count, 2);
+    }
+
+    #[test]
+    fn track_row_converts_to_protocol_track() {
+        let row = TrackRow {
+            id: 42,
+            path: "/music/song.flac".to_string(),
+            title: Some("Test Song".to_string()),
+            artist: Some("Test Artist".to_string()),
+            album: Some("Test Album".to_string()),
+            album_artist: Some("Test Album Artist".to_string()),
+            track_no: Some(1),
+            disc_no: Some(1),
+            year: Some(2024),
+            genre: Some("Rock".to_string()),
+            duration_ms: 180000,
+            format: "flac".to_string(),
+            sample_rate: 44100,
+            channels: 2,
+            bitrate: 1411,
+            missing: false,
+            art_hash: Some("abc123hash".to_string()),
+        };
+
+        let track = row.to_track();
+
+        assert_eq!(track.id, 42);
+        assert_eq!(track.path, "/music/song.flac");
+        assert_eq!(track.title, Some("Test Song".to_string()));
+        assert_eq!(track.artist, Some("Test Artist".to_string()));
+        assert_eq!(track.album, Some("Test Album".to_string()));
+        assert_eq!(track.album_artist, Some("Test Album Artist".to_string()));
+        assert_eq!(track.track_no, Some(1));
+        assert_eq!(track.disc_no, Some(1));
+        assert_eq!(track.duration_ms, 180000);
+        assert_eq!(track.format, "flac");
+        assert_eq!(track.sample_rate, 44100);
+        assert_eq!(track.channels, 2);
+        assert_eq!(track.bitrate, 1411);
+        assert_eq!(track.missing, false);
+        assert_eq!(track.art_id, Some("abc123hash".to_string()));
     }
 }
 

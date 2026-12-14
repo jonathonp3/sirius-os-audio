@@ -570,6 +570,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "sha2",
+ "sirius-audio-protocol",
  "tempfile",
  "thiserror",
  "walkdir",
