@@ -192,8 +192,8 @@ fn build_ui(app: &adw::Application) {
     content.set_margin_bottom(24);
     content.set_margin_start(24);
     content.set_margin_end(24);
-    content.append(&right);
     content.append(&now_card);
+    content.append(&right);
 
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&background));
