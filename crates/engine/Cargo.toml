@@ -16,8 +16,10 @@ rusqlite = { version = "0.31", features = ["bundled"] }
 anyhow = "1.0"
 thiserror = "1.0"
 serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
 lofty = "0.20"
 walkdir = "2"
+sirius-audio-protocol = { path = "../protocol" }
 
 [dev-dependencies]
 tempfile = "3.10"
