@@ -21,8 +21,8 @@ use sirius_audio_protocol::methods::{ScanParams, ScanResult, SearchParams, Searc
 use sirius_audio_protocol::playlist::{
     PlaylistAddParams, PlaylistAddResult, PlaylistCreateParams, PlaylistCreateResult,
     PlaylistDeleteParams, PlaylistExportParams, PlaylistExportResult, PlaylistGetParams,
-    PlaylistGetResult, PlaylistListResult, PlaylistRemoveParams, PlaylistRemoveResult,
-    PlaylistRenameParams, PlaylistReorderParams, PlaylistReorderResult,
+    PlaylistRemoveParams, PlaylistRemoveResult, PlaylistRenameParams, PlaylistReorderParams,
+    PlaylistReorderResult,
 };
 use sirius_audio_protocol::queue::{
     QueueAddParams, QueueAddResult, QueueClearParams, QueueRemoveParams, QueueRemoveResult,
