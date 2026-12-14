@@ -31,7 +31,6 @@ struct State {
 
 struct Ui {
     art: gtk::Picture,
-    background: gtk::Picture,
     title: gtk::Label,
     artist: gtk::Label,
     album: gtk::Label,
@@ -44,7 +43,6 @@ struct Ui {
     status: gtk::Label,
     volume: gtk::Scale,
     queue_count: gtk::Label,
-    palette_provider: gtk::CssProvider,
 }
 
 fn main() -> glib::ExitCode {
@@ -88,28 +86,12 @@ fn build_ui(app: &adw::Application) {
         .build();
 
     install_css();
-    let palette_provider = gtk::CssProvider::new();
-    if let Some(display) = gtk::gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &palette_provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
-        );
-    }
-
     let art = gtk::Picture::new();
     art.set_size_request(300, 300);
     art.set_content_fit(gtk::ContentFit::Cover);
     art.set_can_shrink(false);
     art.add_css_class("album-art");
     art.set_vexpand(false);
-
-    let background = gtk::Picture::new();
-    background.set_hexpand(true);
-    background.set_vexpand(true);
-    background.set_content_fit(gtk::ContentFit::Cover);
-    background.set_opacity(0.16);
-    background.add_css_class("background-art");
 
     let title = gtk::Label::new(None);
     title.add_css_class("track-title");
@@ -213,27 +195,21 @@ fn build_ui(app: &adw::Application) {
     main_row.append(&right);
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    root.add_css_class("player-surface");
     root.set_hexpand(true);
     root.set_vexpand(true);
     root.append(&main_row);
     root.append(&dock);
-
-    let overlay = gtk::Overlay::new();
-    overlay.set_child(Some(&background));
-    overlay.add_overlay(&root);
 
     let header = adw::HeaderBar::new();
     let title_widget = adw::WindowTitle::new("Rigel", "Sirius Audio");
     header.set_title_widget(Some(&title_widget));
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
-    toolbar.set_content(Some(&overlay));
+    toolbar.set_content(Some(&root));
     window.set_content(Some(&toolbar));
 
     let ui = Rc::new(Ui {
         art,
-        background,
         title: title.clone(),
         artist: artist.clone(),
         album: album.clone(),
@@ -246,7 +222,6 @@ fn build_ui(app: &adw::Application) {
         status: status.clone(),
         volume: volume.clone(),
         queue_count: queue_count.clone(),
-        palette_provider,
     });
 
     wire_controls(&ui, &state);
@@ -258,7 +233,6 @@ fn build_ui(app: &adw::Application) {
 fn install_css() {
     let css = r#"
     window { background-color: #121316; color: #f1f2f4; }
-    .background-art { filter: blur(34px); opacity: 0.14; }
     .now-panel { padding: 18px 24px; }
     .album-art { border-radius: 12px; background-color: #25282e; }
     .track-title { font-size: 22px; font-weight: 800; }
@@ -270,9 +244,9 @@ fn install_css() {
     .section-title { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #9aa0aa; }
     .dim { font-size: 11px; color: #7d838d; }
     .status { font-size: 11px; color: #7d838d; padding-top: 4px; }
-    .queue-pane { background-color: alpha(#141619, 0.78); border-left: 1px solid alpha(#ffffff, 0.07); padding: 18px 20px; }
-    .dock { background-color: alpha(#141619, 0.9); border-top: 1px solid alpha(#ffffff, 0.07); padding: 10px 20px; }
-    .player-surface { border-radius: 0; }
+    headerbar { background-color: #121316; border-bottom: 1px solid #24272d; box-shadow: none; }
+    .queue-pane { background-color: transparent; border-left: 1px solid #24272d; padding: 18px 20px; }
+    .dock { background-color: transparent; border-top: 1px solid #24272d; padding: 10px 20px; }
     .track-list { background: transparent; }
     .track-row { padding: 8px 10px; border-radius: 8px; }
     .track-row:hover { background-color: alpha(#ffffff, 0.05); }
@@ -496,11 +470,9 @@ fn load_art(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track: Option<&Track>) {
         },
     );
     if let Ok(art) = result {
-        apply_palette(ui, &art.palette);
         if let Some(path) = art.path {
             let path = PathBuf::from(path);
             ui.art.set_filename(Some(&path));
-            ui.background.set_filename(Some(&path));
         }
     }
 }
@@ -577,35 +549,6 @@ fn update_position(ui: &Rc<Ui>, position_ms: i64, duration_ms: i64) {
         "-{}",
         format_time((duration_ms - position_ms).max(0))
     ));
-}
-
-fn apply_palette(ui: &Rc<Ui>, palette: &[String]) {
-    if palette.is_empty() {
-        ui.palette_provider.load_from_string("");
-        return;
-    }
-    let rgba = |hex: &str, alpha: f64| -> String {
-        let value = hex.trim_start_matches('#');
-        if value.len() != 6 {
-            return format!("rgba(91,140,255,{alpha})");
-        }
-        let channel =
-            |index: usize| u8::from_str_radix(&value[index..index + 2], 16).unwrap_or(128);
-        format!("rgba({},{},{},{alpha})", channel(0), channel(2), channel(4))
-    };
-    let first = rgba(&palette[0], 0.30);
-    let second = palette
-        .get(1)
-        .map(|value| rgba(value, 0.24))
-        .unwrap_or_else(|| first.clone());
-    let third = palette
-        .get(2)
-        .map(|value| rgba(value, 0.20))
-        .unwrap_or_else(|| first.clone());
-    let css = format!(
-        ".player-surface {{ background-image: linear-gradient(127deg, {first}, transparent 68%), linear-gradient(217deg, {second}, transparent 70%), linear-gradient(336deg, {third}, transparent 72%); border-radius: 0; }}"
-    );
-    ui.palette_provider.load_from_string(&css);
 }
 
 fn set_status(ui: &Rc<Ui>, message: &str) {
