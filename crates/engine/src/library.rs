@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::picture::PictureType;
 use lofty::read_from_path;
 use lofty::tag::{Accessor, ItemKey};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
 use crate::error::{EngineError, Result};
@@ -49,6 +51,59 @@ pub struct ScanReport {
     pub files_seen: i64,
     pub tracks_added: i64,
     pub errors: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TrackRow {
+    pub id: i64,
+    pub path: String,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub track_no: Option<i64>,
+    pub disc_no: Option<i64>,
+    pub year: Option<i64>,
+    pub genre: Option<String>,
+    pub duration_ms: i64,
+    pub format: String,
+    pub sample_rate: i64,
+    pub channels: i64,
+    pub bitrate: i64,
+    pub missing: bool,
+    pub art_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AlbumRow {
+    pub album_artist: String,
+    pub album: String,
+    pub track_count: i64,
+    pub art_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ArtistRow {
+    pub artist: String,
+    pub track_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchResult {
+    pub tracks: Vec<TrackRow>,
+    pub total: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AlbumResult {
+    pub albums: Vec<AlbumRow>,
+    pub total: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ArtistResult {
+    pub artists: Vec<ArtistRow>,
+    pub total: i64,
 }
 
 fn now() -> i64 {
@@ -161,7 +216,34 @@ fn number(value: &str) -> Option<i64> {
     value.trim().parse::<i64>().ok()
 }
 
-fn read_meta(path: &Path) -> std::result::Result<TrackMeta, EngineError> {
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn cache_art(tag: Option<&lofty::tag::Tag>, art_dir: Option<&Path>) -> Option<String> {
+    let tag = tag?;
+    let picture = tag
+        .pictures()
+        .iter()
+        .find(|picture| matches!(picture.pic_type(), PictureType::CoverFront))
+        .or_else(|| tag.pictures().first())?;
+    let hash = sha256_hex(picture.data());
+    let art_dir = art_dir?;
+    let extension = match picture.mime_type().map(|mime| mime.as_str()) {
+        Some("image/png") => "png",
+        Some("image/jpeg") | Some("image/jpg") => "jpg",
+        _ => "bin",
+    };
+    std::fs::create_dir_all(art_dir).ok()?;
+    let path = art_dir.join(format!("{hash}.{extension}"));
+    if !path.exists() {
+        std::fs::write(&path, picture.data()).ok()?;
+    }
+    Some(hash)
+}
+
+fn read_meta(path: &Path, art_dir: Option<&Path>) -> std::result::Result<TrackMeta, EngineError> {
     let tagged = read_from_path(path).map_err(|error| EngineError::Metadata(error.to_string()))?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
     let properties = tagged.properties();
@@ -199,7 +281,7 @@ fn read_meta(path: &Path) -> std::result::Result<TrackMeta, EngineError> {
         bitrate: properties.audio_bitrate().map(i64::from).unwrap_or(0),
         size: metadata.len().min(i64::MAX as u64) as i64,
         mtime,
-        art_hash: None,
+        art_hash: cache_art(tag, art_dir),
     })
 }
 
@@ -253,7 +335,12 @@ fn upsert_track(conn: &Connection, path: &Path, meta: &TrackMeta) -> Result<bool
     Ok(!exists)
 }
 
-pub fn scan(conn: &Connection, path: &Path, _full: bool) -> Result<ScanReport> {
+pub fn scan(
+    conn: &Connection,
+    path: &Path,
+    _full: bool,
+    art_dir: Option<&Path>,
+) -> Result<ScanReport> {
     let root = canonical_root(path)?;
     let root_text = root.to_string_lossy().to_string();
     add_root(conn, &root)?;
@@ -284,7 +371,7 @@ pub fn scan(conn: &Connection, path: &Path, _full: bool) -> Result<ScanReport> {
             continue;
         }
         report.files_seen += 1;
-        match read_meta(entry.path()) {
+        match read_meta(entry.path(), art_dir) {
             Ok(meta) => match upsert_track(&tx, entry.path(), &meta) {
                 Ok(added) => {
                     if added {
@@ -301,6 +388,7 @@ pub fn scan(conn: &Connection, path: &Path, _full: bool) -> Result<ScanReport> {
     Ok(report)
 }
 
+#[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,7 +432,7 @@ mod tests {
         let root = add_root(&conn, &library).unwrap();
         assert_eq!(root.path, library.canonicalize().unwrap().to_string_lossy());
         assert_eq!(list_roots(&conn).unwrap().len(), 1);
-        let report = scan(&conn, &library, false).unwrap();
+        let report = scan(&conn, &library, false, Some(&dir.path().join("art"))).unwrap();
         assert_eq!(report.files_seen, 1);
         assert_eq!(report.tracks_added, 1);
         assert_eq!(report.errors, 0);
@@ -353,14 +441,14 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 1);
-        scan(&conn, &library, false).unwrap();
+        scan(&conn, &library, false, Some(&dir.path().join("art"))).unwrap();
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 1);
 
         std::fs::remove_file(library.join("album").join("one.wav")).unwrap();
-        scan(&conn, &library, false).unwrap();
+        scan(&conn, &library, false, Some(&dir.path().join("art"))).unwrap();
         let missing: i64 = conn
             .query_row("SELECT missing FROM tracks", [], |row| row.get(0))
             .unwrap();
@@ -372,4 +460,233 @@ mod tests {
             .unwrap();
         assert_eq!(count, 0);
     }
+    #[test]
+    fn searches_and_aggregates_albums_and_artists() {
+        let (_dir, conn) = temp_db();
+        for (path, title, artist, album, album_artist) in [
+            ("/m/a.flac", "Alpha", "Artist A", "Album One", "Artist A"),
+            ("/m/b.flac", "Beta", "Artist A", "Album One", "Artist A"),
+            ("/m/c.flac", "Gamma", "Artist B", "Album Two", "Artist B"),
+        ] {
+            conn.execute(
+                "INSERT INTO tracks (path,title,artist,album,album_artist,missing,added_at,updated_at)
+                 VALUES (?1,?2,?3,?4,?5,0,1,1)",
+                params![path,title,artist,album,album_artist],
+            ).unwrap();
+        }
+        let found = search(&conn, "Beta", 10, 0).unwrap();
+        assert_eq!(found.total, 1);
+        assert_eq!(found.tracks[0].title.as_deref(), Some("Beta"));
+        assert_eq!(search(&conn, "Artist", 1, 0).unwrap().tracks.len(), 1);
+        assert_eq!(search(&conn, "Artist", 10, 0).unwrap().total, 3);
+        let albums = albums(&conn, "Album", 10, 0).unwrap();
+        assert_eq!(albums.total, 2);
+        assert_eq!(albums.albums[0].track_count, 2);
+        let artists = artists(&conn, "", 10, 0).unwrap();
+        assert_eq!(artists.total, 2);
+        assert_eq!(artists.artists[0].track_count, 2);
+    }
+}
+
+fn track_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackRow> {
+    Ok(TrackRow {
+        id: row.get(0)?,
+        path: row.get(1)?,
+        title: row.get(2)?,
+        artist: row.get(3)?,
+        album: row.get(4)?,
+        album_artist: row.get(5)?,
+        track_no: row.get(6)?,
+        disc_no: row.get(7)?,
+        year: row.get(8)?,
+        genre: row.get(9)?,
+        duration_ms: row.get::<_, Option<i64>>(10)?.unwrap_or(0),
+        format: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
+        sample_rate: row.get::<_, Option<i64>>(12)?.unwrap_or(0),
+        channels: row.get::<_, Option<i64>>(13)?.unwrap_or(0),
+        bitrate: row.get::<_, Option<i64>>(14)?.unwrap_or(0),
+        missing: row.get::<_, i64>(15)? != 0,
+        art_hash: row.get(16)?,
+    })
+}
+
+fn like(query: &str) -> String {
+    format!(
+        "%{}%",
+        query
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    )
+}
+
+pub fn search(conn: &Connection, query: &str, limit: i64, offset: i64) -> Result<SearchResult> {
+    let limit = limit.clamp(1, 500);
+    let offset = offset.max(0);
+    let (total, tracks) = if query.trim().is_empty() {
+        let total = conn.query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))?;
+        let mut statement = conn.prepare(
+            "SELECT id,path,title,artist,album,album_artist,track_no,disc_no,year,genre,
+                    duration_ms,format,sample_rate,channels,bitrate,missing,art_hash
+             FROM tracks ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE,
+                    disc_no, track_no, title COLLATE NOCASE LIMIT ?1 OFFSET ?2",
+        )?;
+        let rows = statement
+            .query_map(params![limit, offset], track_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        (total, rows)
+    } else {
+        let pattern = like(query.trim());
+        let total = conn.query_row(
+            "SELECT COUNT(*) FROM tracks
+             WHERE title LIKE ?1 ESCAPE '\\' OR artist LIKE ?1 ESCAPE '\\'
+                OR album LIKE ?1 ESCAPE '\\' OR path LIKE ?1 ESCAPE '\\'",
+            params![pattern],
+            |row| row.get(0),
+        )?;
+        let mut statement = conn.prepare(
+            "SELECT id,path,title,artist,album,album_artist,track_no,disc_no,year,genre,
+                    duration_ms,format,sample_rate,channels,bitrate,missing,art_hash
+             FROM tracks
+             WHERE title LIKE ?1 ESCAPE '\\' OR artist LIKE ?1 ESCAPE '\\'
+                OR album LIKE ?1 ESCAPE '\\' OR path LIKE ?1 ESCAPE '\\'
+             ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE,
+                    disc_no, track_no, title COLLATE NOCASE LIMIT ?2 OFFSET ?3",
+        )?;
+        let rows = statement
+            .query_map(params![pattern, limit, offset], track_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        (total, rows)
+    };
+    Ok(SearchResult { tracks, total })
+}
+
+pub fn albums(conn: &Connection, query: &str, limit: i64, offset: i64) -> Result<AlbumResult> {
+    let limit = limit.clamp(1, 500);
+    let offset = offset.max(0);
+    let pattern = like(query.trim());
+    let total = if query.trim().is_empty() {
+        conn.query_row(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM tracks WHERE album IS NOT NULL
+             GROUP BY COALESCE(album_artist, artist), album)",
+            [],
+            |row| row.get(0),
+        )?
+    } else {
+        conn.query_row(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM tracks
+             WHERE album IS NOT NULL AND album LIKE ?1 ESCAPE '\\'
+             GROUP BY COALESCE(album_artist, artist), album)",
+            params![pattern],
+            |row| row.get(0),
+        )?
+    };
+    let sql = format!(
+        "SELECT COALESCE(album_artist, artist, '') AS album_artist, album,
+                COUNT(*) AS track_count, MIN(art_hash)
+         FROM tracks {}
+           AND album IS NOT NULL AND COALESCE(album_artist, artist) IS NOT NULL
+         GROUP BY COALESCE(album_artist, artist), album
+         ORDER BY album_artist COLLATE NOCASE, album COLLATE NOCASE
+         LIMIT ?1 OFFSET ?2",
+        if query.trim().is_empty() {
+            "WHERE 1=1"
+        } else {
+            "WHERE album LIKE ?3 ESCAPE '\\'"
+        }
+    );
+    let mut statement = conn.prepare(&sql)?;
+    let rows = if query.trim().is_empty() {
+        statement
+            .query_map(params![limit, offset], |row| {
+                Ok(AlbumRow {
+                    album_artist: row.get(0)?,
+                    album: row.get(1)?,
+                    track_count: row.get(2)?,
+                    art_hash: row.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    } else {
+        statement
+            .query_map(params![limit, offset, pattern], |row| {
+                Ok(AlbumRow {
+                    album_artist: row.get(0)?,
+                    album: row.get(1)?,
+                    track_count: row.get(2)?,
+                    art_hash: row.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    Ok(AlbumResult {
+        albums: rows,
+        total,
+    })
+}
+
+pub fn artists(conn: &Connection, query: &str, limit: i64, offset: i64) -> Result<ArtistResult> {
+    let limit = limit.clamp(1, 500);
+    let offset = offset.max(0);
+    let pattern = like(query.trim());
+    let (total, artists) = if query.trim().is_empty() {
+        let total = conn.query_row(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM tracks
+             WHERE COALESCE(album_artist, artist) IS NOT NULL
+             GROUP BY COALESCE(album_artist, artist))",
+            [],
+            |row| row.get(0),
+        )?;
+        let mut statement = conn.prepare(
+            "SELECT COALESCE(album_artist, artist) AS artist, COUNT(*)
+             FROM tracks WHERE COALESCE(album_artist, artist) IS NOT NULL
+             GROUP BY COALESCE(album_artist, artist)
+             ORDER BY artist COLLATE NOCASE LIMIT ?1 OFFSET ?2",
+        )?;
+        let rows = statement
+            .query_map(params![limit, offset], |row| {
+                Ok(ArtistRow {
+                    artist: row.get(0)?,
+                    track_count: row.get(1)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        (total, rows)
+    } else {
+        let total = conn.query_row(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM tracks
+             WHERE COALESCE(album_artist, artist) LIKE ?1 ESCAPE '\\'
+             GROUP BY COALESCE(album_artist, artist))",
+            params![pattern],
+            |row| row.get(0),
+        )?;
+        let mut statement = conn.prepare(
+            "SELECT COALESCE(album_artist, artist) AS artist, COUNT(*)
+             FROM tracks WHERE COALESCE(album_artist, artist) LIKE ?1 ESCAPE '\\'
+             GROUP BY COALESCE(album_artist, artist)
+             ORDER BY artist COLLATE NOCASE LIMIT ?2 OFFSET ?3",
+        )?;
+        let rows = statement
+            .query_map(params![pattern, limit, offset], |row| {
+                Ok(ArtistRow {
+                    artist: row.get(0)?,
+                    track_count: row.get(1)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        (total, rows)
+    };
+    Ok(ArtistResult { artists, total })
+}
+
+pub fn track(conn: &Connection, id: i64) -> Result<Option<TrackRow>> {
+    Ok(conn
+        .query_row(
+            "SELECT id,path,title,artist,album,album_artist,track_no,disc_no,year,genre,
+                    duration_ms,format,sample_rate,channels,bitrate,missing,art_hash
+             FROM tracks WHERE id = ?1",
+            params![id],
+            track_row,
+        )
+        .optional()?)
 }

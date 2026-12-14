@@ -57,6 +57,38 @@ enum LibraryCommands {
         #[arg(long)]
         full: bool,
     },
+    /// Search tracks
+    Search {
+        #[arg(long)]
+        query: String,
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
+        #[arg(long, default_value_t = 0)]
+        offset: i64,
+    },
+    /// List albums
+    Albums {
+        #[arg(long, default_value = "")]
+        query: String,
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
+        #[arg(long, default_value_t = 0)]
+        offset: i64,
+    },
+    /// List artists
+    Artists {
+        #[arg(long, default_value = "")]
+        query: String,
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
+        #[arg(long, default_value_t = 0)]
+        offset: i64,
+    },
+    /// Show one track
+    Track {
+        #[arg(long)]
+        id: i64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -90,7 +122,11 @@ fn main() -> anyhow::Result<()> {
             }
         },
         Commands::Library { db, command } => {
-            let conn = open_database(db)?;
+            let (conn, db_path) = open_database(db)?;
+            let art_dir = db_path
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new("."))
+                .join("art");
             match command {
                 LibraryCommands::AddRoot { path } => {
                     let root = library::add_root(&conn, &path)?;
@@ -106,19 +142,75 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 LibraryCommands::Scan { path, full } => {
-                    let report = library::scan(&conn, &path, full)?;
+                    let report = library::scan(&conn, &path, full, Some(&art_dir))?;
                     println!(
                         "scan {}: {} files, {} added, {} errors",
                         report.scan_id, report.files_seen, report.tracks_added, report.errors
                     );
                 }
+                LibraryCommands::Search {
+                    query,
+                    limit,
+                    offset,
+                } => {
+                    let result = library::search(&conn, &query, limit, offset)?;
+                    for track in &result.tracks {
+                        println!(
+                            "{}\t{}\t{}",
+                            track.id,
+                            [track.artist.as_deref(), track.title.as_deref()]
+                                .into_iter()
+                                .flatten()
+                                .collect::<Vec<_>>()
+                                .join(" - "),
+                            track.path
+                        );
+                    }
+                    println!("{} result(s)", result.total);
+                }
+                LibraryCommands::Albums {
+                    query,
+                    limit,
+                    offset,
+                } => {
+                    let result = library::albums(&conn, &query, limit, offset)?;
+                    for album in &result.albums {
+                        println!(
+                            "{}\t{}\t{}",
+                            album.album_artist, album.album, album.track_count
+                        );
+                    }
+                    println!("{} album(s)", result.total);
+                }
+                LibraryCommands::Artists {
+                    query,
+                    limit,
+                    offset,
+                } => {
+                    let result = library::artists(&conn, &query, limit, offset)?;
+                    for artist in &result.artists {
+                        println!("{}\t{}", artist.artist, artist.track_count);
+                    }
+                    println!("{} artist(s)", result.total);
+                }
+                LibraryCommands::Track { id } => match library::track(&conn, id)? {
+                    Some(track) => println!(
+                        "{}\t{}\t{}\t{}\t{} ms",
+                        track.id,
+                        track.artist.as_deref().unwrap_or(""),
+                        track.title.as_deref().unwrap_or(""),
+                        track.path,
+                        track.duration_ms
+                    ),
+                    None => println!("track {id} not found"),
+                },
             }
             Ok(())
         }
     }
 }
 
-fn open_database(path: Option<PathBuf>) -> anyhow::Result<rusqlite::Connection> {
+fn open_database(path: Option<PathBuf>) -> anyhow::Result<(rusqlite::Connection, PathBuf)> {
     let path = match path {
         Some(path) => path,
         None => sirius_audio_engine::paths::Paths::new()
@@ -128,5 +220,6 @@ fn open_database(path: Option<PathBuf>) -> anyhow::Result<rusqlite::Connection> 
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    Ok(sirius_audio_engine::db::open_and_migrate(&path)?)
+    let conn = sirius_audio_engine::db::open_and_migrate(&path)?;
+    Ok((conn, path))
 }
