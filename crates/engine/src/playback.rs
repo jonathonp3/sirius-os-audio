@@ -7,9 +7,16 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use rodio::buffer::SamplesBuffer;
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::source::Source;
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
+use symphonia::core::audio::SampleBuffer as SymphoniaSampleBuffer;
+use symphonia::core::codecs::DecoderOptions;
+use symphonia::core::formats::FormatOptions;
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
 
 use crate::error::{EngineError, Result};
 use sirius_audio_protocol::methods::Track;
@@ -60,6 +67,7 @@ pub struct PlaybackEngine {
     shared: Arc<Mutex<SharedPlayback>>,
     tap: crate::visualizer::PcmTap,
     sequence: Arc<Mutex<(Option<Track>, i64)>>,
+    sequence_offset: Arc<Mutex<i64>>,
     crossfade_ms: i64,
 }
 
@@ -67,6 +75,91 @@ impl Default for PlaybackEngine {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn is_aac_like(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
+        "m4a" | "m4v" | "mp4" | "aac"
+    )
+}
+
+fn decode_aac(path: &Path, offset_ms: i64) -> Result<SamplesBuffer<i16>> {
+    let file = Box::new(File::open(path)?);
+    let stream = MediaSourceStream::new(file, Default::default());
+    let mut hint = Hint::new();
+    if let Some(extension) = path.extension().and_then(|value| value.to_str()) {
+        hint.with_extension(extension);
+    }
+    let probed = symphonia::default::get_probe()
+        .format(
+            &hint,
+            stream,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .map_err(|error| {
+            EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
+        })?;
+    let mut format = probed.format;
+    let track = format.default_track().ok_or_else(|| {
+        EngineError::Audio(crate::audio::AudioError::DeviceError(
+            "no audio track".into(),
+        ))
+    })?;
+    let track_id = track.id;
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+        .map_err(|error| {
+            EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
+        })?;
+    let mut samples: Vec<i16> = Vec::new();
+    let mut channels = track
+        .codec_params
+        .channels
+        .map(|channels| channels.count())
+        .unwrap_or(2) as u16;
+    let mut sample_rate = track.codec_params.sample_rate.unwrap_or(44_100);
+    loop {
+        let packet = match format.next_packet() {
+            Ok(packet) => packet,
+            Err(symphonia::core::errors::Error::IoError(error))
+                if error.kind() == std::io::ErrorKind::UnexpectedEof =>
+            {
+                break
+            }
+            Err(error) => {
+                return Err(EngineError::Audio(crate::audio::AudioError::DeviceError(
+                    error.to_string(),
+                )))
+            }
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        let decoded = match decoder.decode(&packet) {
+            Ok(decoded) => decoded,
+            Err(symphonia::core::errors::Error::DecodeError(_)) => continue,
+            Err(error) => {
+                return Err(EngineError::Audio(crate::audio::AudioError::DeviceError(
+                    error.to_string(),
+                )))
+            }
+        };
+        channels = decoded.spec().channels.count() as u16;
+        sample_rate = decoded.spec().rate;
+        let mut buffer =
+            SymphoniaSampleBuffer::<i16>::new(decoded.capacity() as u64, *decoded.spec());
+        buffer.copy_interleaved_ref(decoded);
+        samples.extend_from_slice(buffer.samples());
+    }
+    let skip = (offset_ms.max(0) as u64 * sample_rate as u64 * channels as u64 / 1000) as usize;
+    let samples: Vec<i16> = samples.into_iter().skip(skip).collect();
+    Ok(SamplesBuffer::new(channels, sample_rate, samples))
 }
 
 impl PlaybackEngine {
@@ -94,6 +187,7 @@ impl PlaybackEngine {
             shared: Arc::new(Mutex::new(stopped_state())),
             tap: crate::visualizer::new_tap(),
             sequence: Arc::new(Mutex::new((None, 0))),
+            sequence_offset: Arc::new(Mutex::new(0)),
             crossfade_ms: 0,
         }
     }
@@ -118,6 +212,7 @@ impl PlaybackEngine {
             shared: Arc::new(Mutex::new(stopped_state())),
             tap: crate::visualizer::new_tap(),
             sequence: Arc::new(Mutex::new((None, 0))),
+            sequence_offset: Arc::new(Mutex::new(0)),
             crossfade_ms: 0,
         }
     }
@@ -161,14 +256,18 @@ impl PlaybackEngine {
         self.stop();
         let mut starts = VecDeque::new();
         for (index, (track, path)) in tracks.iter().enumerate() {
-            let file = File::open(path)?;
-            let decoder = Decoder::new(BufReader::new(file)).map_err(|error| {
-                EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
-            })?;
-            let source: Box<dyn Source<Item = i16> + Send> = if index == 0 && offset_ms > 0 {
-                Box::new(decoder.skip_duration(Duration::from_millis(offset_ms as u64)))
+            let source: Box<dyn Source<Item = i16> + Send> = if is_aac_like(path) {
+                Box::new(decode_aac(path, if index == 0 { offset_ms } else { 0 })?)
             } else {
-                Box::new(decoder)
+                let file = File::open(path)?;
+                let decoder = Decoder::new(BufReader::new(file)).map_err(|error| {
+                    EngineError::Audio(crate::audio::AudioError::DeviceError(error.to_string()))
+                })?;
+                if index == 0 && offset_ms > 0 {
+                    Box::new(decoder.skip_duration(Duration::from_millis(offset_ms as u64)))
+                } else {
+                    Box::new(decoder)
+                }
             };
             starts.push_back(SequenceStart {
                 track: track.clone(),
@@ -182,6 +281,7 @@ impl PlaybackEngine {
         self.track = Some(first.clone());
         self.path = Some(tracks[0].1.display().to_string());
         *self.sequence.lock().unwrap() = (Some(first), self.duration_ms);
+        *self.sequence_offset.lock().unwrap() = 0;
         if !self.null_mode {
             let handle = self.handle.as_ref().ok_or_else(|| {
                 EngineError::Audio(crate::audio::AudioError::DeviceError(
@@ -196,6 +296,7 @@ impl PlaybackEngine {
                 self.crossfade_ms,
                 self.shared.clone(),
                 self.sequence.clone(),
+                self.sequence_offset.clone(),
             );
             sink.append(TapSource {
                 inner: sequence,
@@ -333,12 +434,14 @@ impl PlaybackEngine {
             .map(|value| value.1)
             .unwrap_or(self.duration_ms)
             .max(self.duration_ms);
-        if self.sink.as_ref().is_some_and(Sink::empty) && self.status == PlaybackStatus::Playing {
-            return sequence_duration.max(self.position_ms);
-        }
         if self.status == PlaybackStatus::Playing {
             if let Some(sink) = &self.sink {
-                return (self.base_ms + sink.get_pos().as_millis() as i64)
+                let offset = *self
+                    .sequence_offset
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                return (self.base_ms + sink.get_pos().as_millis() as i64 - offset)
+                    .max(0)
                     .min(sequence_duration.max(0));
             }
             if let Some(started) = self.started {
@@ -372,11 +475,16 @@ impl PlaybackEngine {
             PlaybackStatus::Playing => "playing",
             PlaybackStatus::Paused => "paused",
         };
+        let (sequence_track, sequence_duration) = self
+            .sequence
+            .lock()
+            .map(|value| value.clone())
+            .unwrap_or((None, self.duration_ms));
         PlayerStateResult {
             state: state.into(),
-            track: self.track.clone(),
+            track: sequence_track.or_else(|| self.track.clone()),
             position_ms: self.position_ms(),
-            duration_ms: self.duration_ms,
+            duration_ms: sequence_duration.max(self.duration_ms),
             volume: self.volume,
             device: self.device.clone(),
         }
@@ -444,6 +552,8 @@ struct SequenceSource {
     fade_samples: u64,
     shared: Arc<Mutex<SharedPlayback>>,
     sequence: Arc<Mutex<(Option<Track>, i64)>>,
+    offset: Arc<Mutex<i64>>,
+    next_offset: i64,
 }
 
 impl SequenceSource {
@@ -452,6 +562,7 @@ impl SequenceSource {
         crossfade_ms: i64,
         shared: Arc<Mutex<SharedPlayback>>,
         sequence: Arc<Mutex<(Option<Track>, i64)>>,
+        offset: Arc<Mutex<i64>>,
     ) -> Self {
         Self {
             starts,
@@ -462,6 +573,8 @@ impl SequenceSource {
             fade_samples: 0,
             shared,
             sequence,
+            offset,
+            next_offset: 0,
         }
     }
 
@@ -480,6 +593,10 @@ impl SequenceSource {
         let duration = start.duration_ms;
         self.crossfade_samples =
             (self.crossfade_ms.max(0) as u64 * sample_rate as u64 * channels as u64) / 1000;
+        if let Ok(mut offset) = self.offset.lock() {
+            *offset = self.next_offset;
+        }
+        self.next_offset += duration - self.crossfade_ms.max(0);
         self.current = Some(SequenceState {
             start,
             sample_rate,
@@ -671,7 +788,6 @@ impl<S: Source<Item = i16>> Source for TapSource<S> {
 
 #[test]
 fn sequence_is_gapless_without_crossfade() {
-    use rodio::buffer::SamplesBuffer;
     let shared = Arc::new(Mutex::new(stopped_state()));
     let sequence = Arc::new(Mutex::new((None, 0)));
     let track = |id: i64| Track {
@@ -702,7 +818,8 @@ fn sequence_is_gapless_without_crossfade() {
         source: Box::new(SamplesBuffer::new(1, 8000, vec![2i16; 800])),
         duration_ms: 100,
     });
-    let mut source = SequenceSource::new(starts, 0, shared, sequence.clone());
+    let mut source =
+        SequenceSource::new(starts, 0, shared, sequence.clone(), Arc::new(Mutex::new(0)));
     let samples: Vec<i16> = source.by_ref().take(2000).collect();
     assert_eq!(samples.len(), 1600);
     assert_eq!(samples[0], 1);
@@ -715,7 +832,6 @@ fn sequence_is_gapless_without_crossfade() {
 
 #[test]
 fn sequence_crossfades_and_advances_track() {
-    use rodio::buffer::SamplesBuffer;
     let shared = Arc::new(Mutex::new(stopped_state()));
     let sequence = Arc::new(Mutex::new((None, 0)));
     let first = Track {
@@ -763,7 +879,13 @@ fn sequence_crossfades_and_advances_track() {
         source: Box::new(SamplesBuffer::new(1, 8000, vec![200i16; 800])),
         duration_ms: 100,
     });
-    let mut source = SequenceSource::new(starts, 50, shared.clone(), sequence.clone());
+    let mut source = SequenceSource::new(
+        starts,
+        50,
+        shared.clone(),
+        sequence.clone(),
+        Arc::new(Mutex::new(0)),
+    );
     let samples: Vec<i16> = source.by_ref().take(2000).collect();
     assert_eq!(samples.len(), 1200);
     assert!(samples.contains(&100));
@@ -819,6 +941,76 @@ mod tests {
         assert_eq!(engine.set_volume(2.0), 1.0);
         engine.stop();
         assert_eq!(engine.state().state, "stopped");
+    }
+
+    #[test]
+    fn sequence_advances_from_aac_to_flac() {
+        let shared = Arc::new(Mutex::new(stopped_state()));
+        let sequence = Arc::new(Mutex::new((None, 0)));
+        let aac = decode_aac(Path::new("tests/fixtures/tone.m4a"), 0).unwrap();
+        let flac = Decoder::new(BufReader::new(
+            File::open("tests/fixtures/tone.flac").unwrap(),
+        ))
+        .unwrap();
+        let mut starts = VecDeque::new();
+        starts.push_back(SequenceStart {
+            track: Track {
+                id: 1,
+                path: "aac".into(),
+                title: None,
+                artist: None,
+                album: None,
+                album_artist: None,
+                track_no: None,
+                disc_no: None,
+                duration_ms: 323,
+                format: "m4a".into(),
+                sample_rate: 44100,
+                channels: 1,
+                bitrate: 0,
+                missing: false,
+                art_id: None,
+            },
+            source: Box::new(aac),
+            duration_ms: 323,
+        });
+        starts.push_back(SequenceStart {
+            track: Track {
+                id: 2,
+                path: "flac".into(),
+                title: None,
+                artist: None,
+                album: None,
+                album_artist: None,
+                track_no: None,
+                disc_no: None,
+                duration_ms: 150,
+                format: "flac".into(),
+                sample_rate: 44100,
+                channels: 1,
+                bitrate: 0,
+                missing: false,
+                art_id: None,
+            },
+            source: Box::new(flac),
+            duration_ms: 150,
+        });
+        let mut source =
+            SequenceSource::new(starts, 0, shared, sequence.clone(), Arc::new(Mutex::new(0)));
+        let samples: Vec<i16> = source.by_ref().take(30000).collect();
+        assert!(samples.len() > 20000, "len {}", samples.len());
+        assert_eq!(
+            sequence.lock().unwrap().0.as_ref().map(|track| track.id),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn decodes_the_aac_fixture() {
+        let source = decode_aac(Path::new("tests/fixtures/tone.m4a"), 0).unwrap();
+        assert_eq!(source.sample_rate(), 44100);
+        assert_eq!(source.channels(), 1);
+        assert!(source.count() > 0);
     }
 
     #[test]

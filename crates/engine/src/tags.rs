@@ -275,7 +275,7 @@ fn update_one(
     }
     if !matches!(
         extension.as_str(),
-        "flac" | "mp3" | "ogg" | "opus" | "m4a" | "mp4" | "aac"
+        "flac" | "mp3" | "ogg" | "opus" | "m4a" | "m4v" | "mp4" | "aac"
     ) {
         return Err(fail(
             track_id,
