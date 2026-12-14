@@ -9,9 +9,11 @@ use sirius_audio_client::Client;
 use sirius_audio_protocol::library::{
     ArtParams, ArtResult, TagFields, UpdateTagsParams, UpdateTagsResult,
 };
-use sirius_audio_protocol::methods::{SearchParams, SearchResult, Track};
+use sirius_audio_protocol::methods::{ScanParams, SearchParams, SearchResult, Track};
 use sirius_audio_protocol::player::{
-    PlayerPlayParams, PlayerStateParams, PlayerStateResult, PlayerVolumeParams,
+    AudioDevice, PlayerCrossfadeParams, PlayerCrossfadeResult, PlayerDevicesParams,
+    PlayerDevicesResult, PlayerPlayParams, PlayerSetDeviceParams, PlayerSetDeviceResult,
+    PlayerStateParams, PlayerStateResult, PlayerVolumeParams,
 };
 use sirius_audio_protocol::queue::{QueueAddParams, QueueGetResult, QueueItem, QueueReorderParams};
 use sirius_audio_protocol::visualizer::{VisualizerSubscribeParams, VisualizerSubscribeResult};
@@ -64,6 +66,15 @@ struct Bellatrix {
     status: String,
     selected: HashSet<i64>,
     editor: Option<TagEditor>,
+    scanning: bool,
+    scan_state: String,
+    scan_files: i64,
+    scan_added: i64,
+    scan_errors: i64,
+    settings_open: bool,
+    devices: Vec<AudioDevice>,
+    device: String,
+    crossfade_ms: i64,
 }
 
 impl Bellatrix {
@@ -89,6 +100,15 @@ impl Bellatrix {
             status: String::new(),
             selected: HashSet::new(),
             editor: None,
+            scanning: false,
+            scan_state: String::new(),
+            scan_files: 0,
+            scan_added: 0,
+            scan_errors: 0,
+            settings_open: false,
+            devices: Vec::new(),
+            device: String::new(),
+            crossfade_ms: 0,
         };
         app.configure_style(&cc.egui_ctx);
         match Client::connect_default() {
@@ -96,6 +116,7 @@ impl Bellatrix {
                 app.events = Some(client.subscribe());
                 app.client = Some(client);
                 app.refresh();
+                app.load_settings();
                 app.subscribe_visualizer();
             }
             Err(error) => app.error = Some(format!("Cannot connect to the daemon: {error}")),
@@ -142,6 +163,129 @@ impl Bellatrix {
         );
         if let Ok(search) = search {
             self.tracks = search.tracks;
+        }
+    }
+
+    fn load_settings(&mut self) {
+        let Some(client) = self.client.as_ref() else {
+            return;
+        };
+        if let Ok(result) =
+            client.call::<PlayerDevicesResult>("player.devices", &PlayerDevicesParams {})
+        {
+            self.devices = result.devices;
+        }
+        if let Ok(result) =
+            client.call::<PlayerCrossfadeResult>("player.crossfade", &PlayerCrossfadeParams {})
+        {
+            self.crossfade_ms = result.crossfade_ms;
+        }
+        if let Ok(state) = client.call::<PlayerStateResult>("player.state", &PlayerStateParams {}) {
+            self.device = state.device.unwrap_or_default();
+        }
+    }
+
+    fn add_folder(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Add music folder")
+            .pick_folder()
+        else {
+            return;
+        };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let path = path.to_string_lossy().to_string();
+        self.scanning = true;
+        self.scan_state = "running".into();
+        self.scan_files = 0;
+        self.scan_added = 0;
+        self.scan_errors = 0;
+        std::thread::spawn(move || {
+            let _: Result<serde_json::Value, _> = client.call(
+                "library.scan",
+                &ScanParams {
+                    path: Some(path),
+                    full: None,
+                },
+            );
+        });
+    }
+
+    fn open_settings(&mut self) {
+        self.load_settings();
+        self.settings_open = true;
+    }
+
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        if !self.settings_open {
+            return;
+        }
+        let mut open = true;
+        let mut device_changed = None;
+        let mut crossfade = self.crossfade_ms;
+        egui::Window::new("Settings")
+            .open(&mut open)
+            .resizable(false)
+            .default_width(430.0)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new("OUTPUT DEVICE")
+                        .size(10.0)
+                        .strong()
+                        .color(Color32::from_rgb(125, 132, 142)),
+                );
+                egui::ComboBox::from_id_salt("output-device")
+                    .selected_text(if self.device.is_empty() {
+                        "Default".to_string()
+                    } else {
+                        self.device.clone()
+                    })
+                    .show_ui(ui, |ui| {
+                        for device in &self.devices {
+                            if ui
+                                .selectable_label(self.device == device.id, &device.name)
+                                .clicked()
+                            {
+                                device_changed = Some(device.id.clone());
+                            }
+                        }
+                    });
+                ui.label(
+                    RichText::new("Output device is persisted by the daemon.")
+                        .size(10.0)
+                        .color(Color32::from_rgb(120, 126, 136)),
+                );
+                ui.add_space(12.0);
+                ui.label(
+                    RichText::new("CROSSFADE")
+                        .size(10.0)
+                        .strong()
+                        .color(Color32::from_rgb(125, 132, 142)),
+                );
+                ui.add(egui::Slider::new(&mut crossfade, 0..=12_000).suffix(" ms"));
+                if crossfade != self.crossfade_ms {
+                    self.crossfade_ms = crossfade;
+                    if let Some(client) = self.client.as_ref() {
+                        let _: Result<serde_json::Value, _> = client.call_value(
+                            "player.set_crossfade",
+                            serde_json::json!({ "crossfade_ms": crossfade }),
+                        );
+                    }
+                }
+                ui.label(
+                    RichText::new("0 ms is gapless. 1–12 seconds overlaps adjacent tracks.")
+                        .size(10.0)
+                        .color(Color32::from_rgb(120, 126, 136)),
+                );
+            });
+        self.settings_open = open;
+        if let Some(id) = device_changed {
+            self.device = id.clone();
+            if let Some(client) = self.client.as_ref() {
+                let _: Result<PlayerSetDeviceResult, _> =
+                    client.call("player.set_device", &PlayerSetDeviceParams { id });
+            }
         }
     }
 
@@ -281,14 +425,31 @@ impl Bellatrix {
                     }
                 }
                 "scan" => {
-                    self.status = format!(
-                        "Library {}",
-                        event
-                            .params
-                            .get("state")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or("scanning")
-                    );
+                    self.scan_state = event
+                        .params
+                        .get("state")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("running")
+                        .to_string();
+                    self.scan_files = event
+                        .params
+                        .get("files_seen")
+                        .and_then(serde_json::Value::as_i64)
+                        .unwrap_or(0);
+                    self.scan_added = event
+                        .params
+                        .get("tracks_added")
+                        .and_then(serde_json::Value::as_i64)
+                        .unwrap_or(0);
+                    self.scan_errors = event
+                        .params
+                        .get("errors")
+                        .and_then(serde_json::Value::as_i64)
+                        .unwrap_or(0);
+                    if self.scan_state == "complete" {
+                        self.scanning = false;
+                        self.refresh();
+                    }
                 }
                 _ => {}
             }
@@ -331,6 +492,34 @@ impl Bellatrix {
                 .size(12.0)
                 .color(Color32::from_rgb(130, 136, 146)),
         );
+        ui.add_space(14.0);
+        if ui.button("Add music folder").clicked() {
+            self.add_folder();
+        }
+        if ui.button("Settings").clicked() {
+            self.open_settings();
+        }
+        if self.scanning {
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new(format!("Scanning… {} files", self.scan_files))
+                        .size(10.0)
+                        .color(Color32::from_rgb(135, 142, 152)),
+                );
+            });
+            if self.scan_added > 0 || self.scan_errors > 0 {
+                ui.label(
+                    RichText::new(format!(
+                        "{} added · {} errors",
+                        self.scan_added, self.scan_errors
+                    ))
+                    .size(10.0)
+                    .color(Color32::from_rgb(120, 126, 136)),
+                );
+            }
+        }
         if !self.status.is_empty() {
             ui.add_space(12.0);
             ui.label(
@@ -825,6 +1014,7 @@ impl eframe::App for Bellatrix {
         self.ensure_texture(ctx);
         self.drain_events();
         self.tag_window(ctx);
+        self.settings_window(ctx);
         if let Some(error) = &self.error {
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.centered_and_justified(|ui| ui.label(RichText::new(error).size(16.0)));

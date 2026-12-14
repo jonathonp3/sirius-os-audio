@@ -20,10 +20,10 @@ use sirius_audio_protocol::library::{
 };
 use sirius_audio_protocol::methods::{ScanParams, ScanResult, SearchParams, SearchResult};
 use sirius_audio_protocol::player::{
-    PlayerDevicesResult, PlayerNextResult, PlayerPauseResult, PlayerPlayParams, PlayerPlayResult,
-    PlayerPreviousResult, PlayerSeekParams, PlayerSeekResult, PlayerSetDeviceParams,
-    PlayerSetDeviceResult, PlayerStateParams, PlayerStopResult, PlayerToggleResult,
-    PlayerVolumeParams, PlayerVolumeResult,
+    PlayerCrossfadeParams, PlayerCrossfadeResult, PlayerDevicesResult, PlayerNextResult,
+    PlayerPauseResult, PlayerPlayParams, PlayerPlayResult, PlayerPreviousResult, PlayerSeekParams,
+    PlayerSeekResult, PlayerSetDeviceParams, PlayerSetDeviceResult, PlayerStateParams,
+    PlayerStopResult, PlayerToggleResult, PlayerVolumeParams, PlayerVolumeResult,
 };
 use sirius_audio_protocol::playlist::{
     PlaylistAddParams, PlaylistAddResult, PlaylistCreateParams, PlaylistCreateResult,
@@ -792,6 +792,13 @@ fn dispatch(
                     name,
                     is_default: false,
                 },
+            })
+        }
+        "player.crossfade" => {
+            let _: PlayerCrossfadeParams = decode(params)?;
+            let player = &*playback;
+            serde_json::to_value(PlayerCrossfadeResult {
+                crossfade_ms: player.crossfade_ms(),
             })
         }
         "player.set_crossfade" => {

@@ -18,6 +18,14 @@ pub struct PlayerStateResult {
 pub struct PlayerStateParams {}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PlayerCrossfadeParams {}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlayerCrossfadeResult {
+    pub crossfade_ms: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlayerPlayParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub track_id: Option<i64>,
