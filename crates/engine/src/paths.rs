@@ -13,27 +13,19 @@ impl Paths {
     pub fn new() -> Result<Self, std::env::VarError> {
         let config_dir = std::env::var("XDG_CONFIG_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                dirs_next_home().join(".config")
-            });
-        
+            .unwrap_or_else(|_| dirs_next_home().join(".config"));
+
         let data_dir = std::env::var("XDG_DATA_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                dirs_next_home().join(".local/share")
-            });
-        
+            .unwrap_or_else(|_| dirs_next_home().join(".local/share"));
+
         let cache_dir = std::env::var("XDG_CACHE_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                dirs_next_home().join(".cache")
-            });
-        
+            .unwrap_or_else(|_| dirs_next_home().join(".cache"));
+
         let runtime_dir = std::env::var("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                PathBuf::from("/tmp")
-            });
+            .unwrap_or_else(|_| PathBuf::from("/tmp"));
 
         Ok(Self {
             config_dir: config_dir.join("sirius-os-audio"),
