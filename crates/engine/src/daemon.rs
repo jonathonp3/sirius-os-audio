@@ -99,6 +99,15 @@ fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
     let writer = Arc::new(Mutex::new(stream));
     let mut hello = false;
     let mut playback = PlaybackEngine::new();
+    if let Ok(conn) = server.conn.lock() {
+        if let Ok(position) = conn.query_row(
+            "SELECT position_ms FROM queue_state WHERE id = 1",
+            [],
+            |row| row.get::<_, i64>(0),
+        ) {
+            playback.restore_position(position);
+        }
+    }
     let subscription = Arc::new(Mutex::new(None::<usize>));
     let timer_subscription = subscription.clone();
     let timer_tap = playback.tap();
@@ -575,8 +584,18 @@ fn dispatch(
             let Some(track) = track else {
                 return Err(RpcError::new(APPLICATION_ERROR, "no track to play"));
             };
+            let offset = if params.track_id.is_none() {
+                conn.query_row(
+                    "SELECT position_ms FROM queue_state WHERE id = 1",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap_or(0)
+            } else {
+                0
+            };
             player
-                .play(track.clone(), Path::new(&track.path))
+                .play_from(track.clone(), Path::new(&track.path), offset)
                 .map_err(internal)?;
             persist_position(&conn, player);
             serde_json::to_value(PlayerPlayResult {

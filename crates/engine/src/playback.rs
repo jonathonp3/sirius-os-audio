@@ -119,6 +119,16 @@ impl PlaybackEngine {
         self.play_at(track, path, 0)
     }
 
+    pub fn play_from(&mut self, track: Track, path: &Path, offset_ms: i64) -> Result<()> {
+        self.play_at(track, path, offset_ms)
+    }
+
+    pub fn restore_position(&mut self, position_ms: i64) {
+        self.position_ms = position_ms.max(0);
+        self.base_ms = 0;
+        self.sync_shared();
+    }
+
     fn play_at(&mut self, track: Track, path: &Path, offset_ms: i64) -> Result<()> {
         if !path.is_file() {
             return Err(EngineError::InvalidPath(path.display().to_string()));
