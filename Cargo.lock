@@ -576,6 +576,7 @@ dependencies = [
  "pathdiff",
  "rusqlite",
  "serde",
+ "serde_json",
  "sha2",
  "sirius-audio-protocol",
  "tempfile",

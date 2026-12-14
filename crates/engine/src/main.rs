@@ -18,6 +18,9 @@ enum Commands {
         /// Database path (default: ~/.local/share/sirius-os-audio/library.db)
         #[arg(long)]
         db: Option<PathBuf>,
+        /// Unix socket path (default: $XDG_RUNTIME_DIR/sirius-audio.sock)
+        #[arg(long)]
+        socket: Option<PathBuf>,
     },
     /// Database operations
     Db {
@@ -206,11 +209,12 @@ fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Daemon { db } => {
-            println!("Daemon command not yet implemented");
-            if let Some(db_path) = db {
-                println!("Database path: {}", db_path.display());
-            }
+        Commands::Daemon { db, socket } => {
+            let paths = sirius_audio_engine::paths::Paths::new()
+                .map_err(|error| anyhow::anyhow!("resolving app paths: {error}"))?;
+            let db = db.unwrap_or_else(|| paths.database_path());
+            let socket = socket.unwrap_or_else(|| paths.socket_path());
+            sirius_audio_engine::daemon::serve(&db, &socket)?;
             Ok(())
         }
         Commands::Db { command } => match command {

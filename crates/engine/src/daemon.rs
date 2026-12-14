@@ -1,0 +1,456 @@
+//! Newline-delimited JSON-RPC 2.0 over a user Unix socket.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use rusqlite::Connection;
+use serde_json::{json, Value};
+
+use sirius_audio_protocol::error_codes::*;
+use sirius_audio_protocol::library::{
+    AddRootParams, AddRootResult, AlbumsParams, AlbumsResult, ArtistsParams, ArtistsResult,
+    LibraryRoot, LibraryRootsResult, RemoveRootParams, TrackParams, TrackResult,
+};
+use sirius_audio_protocol::methods::{ScanParams, ScanResult, SearchParams, SearchResult};
+use sirius_audio_protocol::playlist::{
+    PlaylistAddParams, PlaylistAddResult, PlaylistCreateParams, PlaylistCreateResult,
+    PlaylistDeleteParams, PlaylistExportParams, PlaylistExportResult, PlaylistGetParams,
+    PlaylistGetResult, PlaylistListResult, PlaylistRemoveParams, PlaylistRemoveResult,
+    PlaylistRenameParams, PlaylistReorderParams, PlaylistReorderResult,
+};
+use sirius_audio_protocol::queue::{
+    QueueAddParams, QueueAddResult, QueueClearParams, QueueRemoveParams, QueueRemoveResult,
+    QueueReorderParams, QueueReorderResult, QueueSetRepeatParams, QueueSetRepeatResult,
+    QueueSetShuffleParams, QueueSetShuffleResult,
+};
+use sirius_audio_protocol::system::{
+    HelloParams, HelloResult, SystemShutdownParams, SystemStatusResult,
+};
+use sirius_audio_protocol::{Error, OkResult, Request, Response};
+
+use crate::library;
+use crate::playlist;
+use crate::queue;
+
+struct Server {
+    conn: Arc<Mutex<Connection>>,
+    started: Instant,
+    stop: Arc<AtomicBool>,
+    art_dir: PathBuf,
+}
+
+pub fn serve(db: &Path, socket: &Path) -> Result<()> {
+    if let Some(parent) = db.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let conn = crate::db::open_and_migrate(db)?;
+    if socket.exists() {
+        let _ = std::fs::remove_file(socket);
+    }
+    if let Some(parent) = socket.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let listener =
+        UnixListener::bind(socket).with_context(|| format!("binding {}", socket.display()))?;
+    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    let server = Arc::new(Server {
+        conn: Arc::new(Mutex::new(conn)),
+        started: Instant::now(),
+        stop: Arc::new(AtomicBool::new(false)),
+        art_dir: db.parent().unwrap_or_else(|| Path::new(".")).join("art"),
+    });
+    while !server.stop.load(Ordering::SeqCst) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let server = server.clone();
+                std::thread::spawn(move || {
+                    let _ = handle_client(stream, server);
+                });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => return Err(error).context("accepting daemon connection"),
+        }
+    }
+    let _ = std::fs::remove_file(socket);
+    Ok(())
+}
+
+fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
+    let reader = BufReader::new(stream.try_clone()?);
+    let mut writer = stream;
+    let mut hello = false;
+    for line in reader.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let request: Request = match serde_json::from_str(&line) {
+            Ok(request) => request,
+            Err(error) => {
+                let response = Response {
+                    jsonrpc: "2.0".into(),
+                    id: 0,
+                    result: None,
+                    error: Some(Error {
+                        code: PARSE_ERROR,
+                        message: format!("invalid JSON-RPC request: {error}"),
+                        data: None,
+                    }),
+                };
+                writeln!(writer, "{}", serde_json::to_string(&response)?)?;
+                writer.flush()?;
+                continue;
+            }
+        };
+        if !hello && request.method != "system.hello" {
+            let response = Response {
+                jsonrpc: "2.0".into(),
+                id: request.id,
+                result: None,
+                error: Some(Error {
+                    code: INVALID_REQUEST,
+                    message: "call system.hello before other methods".into(),
+                    data: None,
+                }),
+            };
+            writeln!(writer, "{}", serde_json::to_string(&response)?)?;
+            writer.flush()?;
+            continue;
+        }
+        let params = request.params.unwrap_or_else(|| json!({}));
+        let (result, error) = match dispatch(&server, &request.method, &params) {
+            Ok(value) => (Some(value), None),
+            Err(RpcError { code, message }) => (
+                None,
+                Some(Error {
+                    code,
+                    message,
+                    data: None,
+                }),
+            ),
+        };
+        if request.method == "system.hello" && error.is_none() {
+            hello = true;
+        }
+        if request.method == "system.shutdown" && error.is_none() {
+            server.stop.store(true, Ordering::SeqCst);
+        }
+        let response = Response {
+            jsonrpc: "2.0".into(),
+            id: request.id,
+            result,
+            error,
+        };
+        writeln!(writer, "{}", serde_json::to_string(&response)?)?;
+        writer.flush()?;
+        if server.stop.load(Ordering::SeqCst) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+struct RpcError {
+    code: i64,
+    message: String,
+}
+
+impl RpcError {
+    fn new(code: i64, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+fn dispatch(server: &Server, method: &str, params: &Value) -> std::result::Result<Value, RpcError> {
+    let conn = server
+        .conn
+        .lock()
+        .map_err(|_| RpcError::new(INTERNAL_ERROR, "database lock poisoned"))?;
+    let result = match method {
+        "system.hello" => {
+            let hello: HelloParams = serde_json::from_value(params.clone()).map_err(|error| {
+                RpcError::new(INVALID_PARAMS, format!("invalid hello params: {error}"))
+            })?;
+            let _ = hello;
+            serde_json::to_value(HelloResult {
+                engine: "sirius-audio".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
+                protocol: 1,
+                capabilities: ["library", "queue", "playback", "playlists", "visualizer"]
+                    .iter()
+                    .map(|value| value.to_string())
+                    .collect(),
+            })
+        }
+        "system.status" => serde_json::to_value(SystemStatusResult {
+            version: env!("CARGO_PKG_VERSION").into(),
+            uptime_s: server.started.elapsed().as_secs() as i64,
+            clients: 1,
+            scan: None,
+        }),
+        "system.shutdown" => {
+            let _: SystemShutdownParams =
+                serde_json::from_value(params.clone()).unwrap_or_default();
+            serde_json::to_value(OkResult { ok: true })
+        }
+        "library.roots" => {
+            let roots = library::list_roots(&conn)
+                .map_err(internal)?
+                .into_iter()
+                .map(|root| LibraryRoot {
+                    path: root.path,
+                    track_count: root.track_count,
+                })
+                .collect();
+            serde_json::to_value(LibraryRootsResult { roots })
+        }
+        "library.add_root" => {
+            let params: AddRootParams = decode(params)?;
+            let root = library::add_root(&conn, Path::new(&params.path)).map_err(internal)?;
+            serde_json::to_value(AddRootResult {
+                root: LibraryRoot {
+                    path: root.path,
+                    track_count: root.track_count,
+                },
+            })
+        }
+        "library.remove_root" => {
+            let params: RemoveRootParams = decode(params)?;
+            let removed = library::remove_root(
+                &conn,
+                Path::new(&params.path),
+                params.purge.unwrap_or(false),
+            )
+            .map_err(internal)?;
+            if !removed {
+                return Err(RpcError::new(APPLICATION_ERROR, "library root not found"));
+            }
+            serde_json::to_value(OkResult { ok: true })
+        }
+        "library.scan" => {
+            let params: ScanParams = decode(params)?;
+            let path = params
+                .path
+                .ok_or_else(|| RpcError::new(INVALID_PARAMS, "path is required"))?;
+            let report = library::scan(
+                &conn,
+                Path::new(&path),
+                params.full.unwrap_or(false),
+                Some(&server.art_dir),
+            )
+            .map_err(internal)?;
+            serde_json::to_value(ScanResult {
+                scan_id: report.scan_id,
+            })
+        }
+        "library.search" => {
+            let params: SearchParams = decode(params)?;
+            let found = library::search(
+                &conn,
+                &params.query,
+                params.limit.unwrap_or(50),
+                params.offset.unwrap_or(0),
+            )
+            .map_err(internal)?;
+            serde_json::to_value(SearchResult {
+                tracks: found.tracks.iter().map(|track| track.to_track()).collect(),
+                total: found.total,
+            })
+        }
+        "library.track" => {
+            let params: TrackParams = decode(params)?;
+            let Some(track) = library::track(&conn, params.track_id).map_err(internal)? else {
+                return Err(RpcError::new(APPLICATION_ERROR, "track not found"));
+            };
+            serde_json::to_value(TrackResult {
+                track: track.to_track(),
+            })
+        }
+        "library.albums" => {
+            let params: AlbumsParams = decode(params)?;
+            let found = library::albums(
+                &conn,
+                params.query.as_deref().unwrap_or(""),
+                params.limit.unwrap_or(50),
+                params.offset.unwrap_or(0),
+            )
+            .map_err(internal)?;
+            serde_json::to_value(AlbumsResult {
+                albums: found.albums.iter().map(|album| album.to_album()).collect(),
+                total: found.total,
+            })
+        }
+        "library.artists" => {
+            let params: ArtistsParams = decode(params)?;
+            let found = library::artists(
+                &conn,
+                params.query.as_deref().unwrap_or(""),
+                params.limit.unwrap_or(50),
+                params.offset.unwrap_or(0),
+            )
+            .map_err(internal)?;
+            serde_json::to_value(ArtistsResult {
+                artists: found
+                    .artists
+                    .iter()
+                    .map(|artist| artist.to_artist())
+                    .collect(),
+                total: found.total,
+            })
+        }
+        "queue.get" => serde_json::to_value(queue::queue_get(&conn).map_err(internal)?),
+        "queue.add" => {
+            let params: QueueAddParams = decode(params)?;
+            let state =
+                queue::queue_add(&conn, &params.track_ids, params.position).map_err(internal)?;
+            serde_json::to_value(QueueAddResult { items: state.items })
+        }
+        "queue.remove" => {
+            let params: QueueRemoveParams = decode(params)?;
+            let state = queue::queue_remove(&conn, &params.entry_ids).map_err(internal)?;
+            serde_json::to_value(QueueRemoveResult { items: state.items })
+        }
+        "queue.reorder" => {
+            let params: QueueReorderParams = decode(params)?;
+            let state = queue::queue_reorder(&conn, &params.entry_ids).map_err(internal)?;
+            serde_json::to_value(QueueReorderResult { items: state.items })
+        }
+        "queue.clear" => {
+            let _: QueueClearParams = decode(params)?;
+            queue::queue_clear(&conn).map_err(internal)?;
+            serde_json::to_value(OkResult { ok: true })
+        }
+        "queue.set_shuffle" => {
+            let params: QueueSetShuffleParams = decode(params)?;
+            let shuffle = queue::queue_set_shuffle(&conn, params.enabled).map_err(internal)?;
+            serde_json::to_value(QueueSetShuffleResult { shuffle })
+        }
+        "queue.set_repeat" => {
+            let params: QueueSetRepeatParams = decode(params)?;
+            let repeat = queue::queue_set_repeat(&conn, &params.mode).map_err(internal)?;
+            serde_json::to_value(QueueSetRepeatResult { repeat })
+        }
+        "playlist.list" => serde_json::to_value(playlist::playlist_list(&conn).map_err(internal)?),
+        "playlist.get" => {
+            let params: PlaylistGetParams = decode(params)?;
+            serde_json::to_value(playlist::playlist_get(&conn, params.id).map_err(internal)?)
+        }
+        "playlist.create" => {
+            let params: PlaylistCreateParams = decode(params)?;
+            let created = playlist::playlist_create(&conn, &params.name).map_err(internal)?;
+            serde_json::to_value(PlaylistCreateResult {
+                id: created.id,
+                name: created.name,
+            })
+        }
+        "playlist.rename" => {
+            let params: PlaylistRenameParams = decode(params)?;
+            let renamed =
+                playlist::playlist_rename(&conn, params.id, &params.name).map_err(internal)?;
+            serde_json::to_value(PlaylistCreateResult {
+                id: renamed.id,
+                name: renamed.name,
+            })
+        }
+        "playlist.delete" => {
+            let params: PlaylistDeleteParams = decode(params)?;
+            playlist::playlist_delete(&conn, params.id).map_err(internal)?;
+            serde_json::to_value(OkResult { ok: true })
+        }
+        "playlist.add" => {
+            let params: PlaylistAddParams = decode(params)?;
+            let result =
+                playlist::playlist_add(&conn, params.id, &params.track_ids, params.position)
+                    .map_err(internal)?;
+            serde_json::to_value(PlaylistAddResult {
+                entries: result.entries,
+            })
+        }
+        "playlist.remove" => {
+            let params: PlaylistRemoveParams = decode(params)?;
+            let result =
+                playlist::playlist_remove(&conn, params.id, &params.entry_ids).map_err(internal)?;
+            serde_json::to_value(PlaylistRemoveResult {
+                entries: result.entries,
+            })
+        }
+        "playlist.reorder" => {
+            let params: PlaylistReorderParams = decode(params)?;
+            let result = playlist::playlist_reorder(&conn, params.id, &params.entry_ids)
+                .map_err(internal)?;
+            serde_json::to_value(PlaylistReorderResult {
+                entries: result.entries,
+            })
+        }
+        "playlist.export" => {
+            let params: PlaylistExportParams = decode(params)?;
+            let result = playlist::playlist_export(
+                &conn,
+                params.id,
+                Path::new(&params.path),
+                params.relative.unwrap_or(true),
+                params.force.unwrap_or(false),
+                params.missing.as_deref() == Some("skip"),
+            )
+            .map_err(internal)?;
+            serde_json::to_value(PlaylistExportResult {
+                path: result.path,
+                count: result.count,
+                missing: result.missing,
+            })
+        }
+        "player.volume" => {
+            let value = params
+                .get("volume")
+                .and_then(Value::as_f64)
+                .ok_or_else(|| RpcError::new(INVALID_PARAMS, "volume is required"))?;
+            let volume = queue::queue_set_volume(&conn, value).map_err(internal)?;
+            serde_json::to_value(sirius_audio_protocol::player::PlayerVolumeResult { volume })
+        }
+        "player.state" => {
+            let snapshot = queue::queue_snapshot(&conn).map_err(internal)?;
+            let track = snapshot
+                .result
+                .items
+                .iter()
+                .find(|item| Some(item.entry_id) == snapshot.current_entry_id)
+                .map(|item| item.track.clone());
+            serde_json::to_value(sirius_audio_protocol::player::PlayerStateResult {
+                state: "stopped".into(),
+                track,
+                position_ms: 0,
+                duration_ms: 0,
+                volume: snapshot.volume,
+                device: None,
+            })
+        }
+        _ => {
+            return Err(RpcError::new(
+                METHOD_NOT_FOUND,
+                format!("unknown method `{method}`"),
+            ))
+        }
+    };
+    result.map_err(|error| RpcError::new(INTERNAL_ERROR, format!("serializing response: {error}")))
+}
+
+fn decode<T: serde::de::DeserializeOwned>(params: &Value) -> std::result::Result<T, RpcError> {
+    serde_json::from_value(params.clone())
+        .map_err(|error| RpcError::new(INVALID_PARAMS, format!("invalid params: {error}")))
+}
+
+fn internal(error: crate::error::EngineError) -> RpcError {
+    RpcError::new(INTERNAL_ERROR, error.to_string())
+}

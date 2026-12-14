@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod daemon;
 pub mod db;
 pub mod error;
 pub mod library;
