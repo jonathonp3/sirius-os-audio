@@ -1,0 +1,17 @@
+{
+  "bg": "#1e282c",
+  "base": "#222e32",
+  "panel": "#273338",
+  "border": "#344248",
+  "text": "#c3c7d1",
+  "text_soft": "#aeb5bd",
+  "muted": "#8b99a0",
+  "muted_dim": "#6f7d84",
+  "accent": "#76a7a7",
+  "accent_light": "#a7d0c9",
+  "accent_fg": "#0f1e20",
+  "accent_tint": "#233b3b",
+  "purple": "#9b59b6",
+  "blue": "#13b1d5",
+  "danger": "#ff044a"
+}

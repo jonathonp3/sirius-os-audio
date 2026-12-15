@@ -93,6 +93,33 @@ pub struct ArtParams {
     pub size: Option<i64>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CleanupParams {}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CleanupResult {
+    pub removed: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuplicatesResult {
+    pub groups: Vec<Vec<Track>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteTracksParams {
+    pub track_ids: Vec<i64>,
+    #[serde(default)]
+    pub delete_files: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteTracksResult {
+    pub removed: i64,
+    pub deleted_files: i64,
+    pub failed: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArtResult {
     #[serde(skip_serializing_if = "Option::is_none")]

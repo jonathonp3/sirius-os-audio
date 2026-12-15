@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.6" date="2026-12-15">
+      <description><p>Custom themes, missing/duplicate cleanup and playlist sorting.</p></description>
+    </release>
     <release version="0.1.5" date="2026-12-15">
       <description><p>Ant-inspired theme, MPRIS artwork and narrow queue collapse.</p></description>
     </release>

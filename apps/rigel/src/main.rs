@@ -262,10 +262,21 @@ fn install_css() {
     .row-artist { font-size: 11px; color: #8b99a0; }
     .row-time { font-size: 11px; color: #6f7d84; }
     "#;
+    let palette = sirius_audio_theme::current();
+    let css = css
+        .replace("#1e282c", &palette.bg)
+        .replace("#222e32", &palette.base)
+        .replace("#273338", &palette.panel)
+        .replace("#344248", &palette.border)
+        .replace("#c3c7d1", &palette.text)
+        .replace("#aeb5bd", &palette.text_soft)
+        .replace("#8b99a0", &palette.muted)
+        .replace("#6f7d84", &palette.muted_dim)
+        .replace("#76a7a7", &palette.accent)
+        .replace("#0f1e20", &palette.accent_fg);
     let css = format!(
         "{css}\n.play-button {{ background-color: {}; color: {}; }}",
-        sirius_audio_theme::ACCENT,
-        sirius_audio_theme::ACCENT_FG
+        palette.accent, palette.accent_fg
     );
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&css);

@@ -15,7 +15,8 @@ use serde_json::{json, Value};
 use sirius_audio_protocol::error_codes::*;
 use sirius_audio_protocol::library::{
     AddRootParams, AddRootResult, AlbumsParams, AlbumsResult, ArtParams, ArtResult, ArtistsParams,
-    ArtistsResult, LibraryRoot, LibraryRootsResult, RemoveRootParams, TrackParams, TrackResult,
+    ArtistsResult, CleanupParams, CleanupResult, DeleteTracksParams, DeleteTracksResult,
+    DuplicatesResult, LibraryRoot, LibraryRootsResult, RemoveRootParams, TrackParams, TrackResult,
     UpdateTagsParams, UpdateTagsResult,
 };
 use sirius_audio_protocol::methods::{ScanParams, ScanResult, SearchParams, SearchResult};
@@ -464,6 +465,35 @@ fn dispatch(
             }
             serde_json::to_value(result)
         }
+        "library.remove_missing" => {
+            let _: CleanupParams = decode(params)?;
+            let removed = library::remove_missing(&conn).map_err(internal)?;
+            serde_json::to_value(CleanupResult { removed })
+        }
+        "library.duplicates" => {
+            let groups = library::duplicates(&conn)
+                .map_err(internal)?
+                .into_iter()
+                .map(|group| group.iter().map(|row| row.to_track()).collect())
+                .collect();
+            serde_json::to_value(DuplicatesResult { groups })
+        }
+        "library.delete_tracks" => {
+            let params: DeleteTracksParams = decode(params)?;
+            let (removed, failed) =
+                library::delete_tracks(&conn, &params.track_ids, params.delete_files)
+                    .map_err(internal)?;
+            let deleted_files = if params.delete_files {
+                params.track_ids.len() as i64 - failed.len() as i64
+            } else {
+                0
+            };
+            serde_json::to_value(DeleteTracksResult {
+                removed,
+                deleted_files,
+                failed,
+            })
+        }
         "library.search" => {
             let params: SearchParams = decode(params)?;
             let found = library::search(
@@ -660,7 +690,7 @@ fn dispatch(
                 0
             };
             let snapshot = queue::queue_snapshot(&conn).map_err(internal)?;
-            let items: Vec<(sirius_audio_protocol::methods::Track, std::path::PathBuf)> =
+            let mut items: Vec<(sirius_audio_protocol::methods::Track, std::path::PathBuf)> =
                 match snapshot
                     .result
                     .items
@@ -682,6 +712,20 @@ fn dispatch(
                         .collect(),
                     None => vec![(track.clone(), std::path::PathBuf::from(&track.path))],
                 };
+            if snapshot.result.shuffle && items.len() > 2 {
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_nanos() as u64)
+                    .unwrap_or(1);
+                let mut seed = nanos | 1;
+                for index in (2..items.len()).rev() {
+                    seed = seed
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    let target = 1 + (seed as usize % (index - 1));
+                    items.swap(index, target);
+                }
+            }
             player.play_queue(items, offset).map_err(internal)?;
             if let Some(item) = snapshot
                 .result

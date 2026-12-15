@@ -1,5 +1,6 @@
 //! Library roots, recursive scanning and track metadata.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -554,6 +555,98 @@ fn upsert_track(conn: &Connection, path: &Path, meta: &TrackMeta) -> Result<bool
         ],
     )?;
     Ok(!exists)
+}
+
+pub fn remove_missing(conn: &Connection) -> Result<i64> {
+    let ids: Vec<i64> = {
+        let mut statement = conn.prepare("SELECT id FROM tracks WHERE missing = 1")?;
+        let rows = statement
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    delete_tracks(conn, &ids, false).map(|result| result.0)
+}
+
+pub fn delete_tracks(
+    conn: &Connection,
+    track_ids: &[i64],
+    delete_files: bool,
+) -> Result<(i64, Vec<String>)> {
+    if track_ids.is_empty() {
+        return Ok((0, Vec::new()));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let mut statement = tx.prepare("SELECT path FROM tracks WHERE id = ?1")?;
+    let paths: Vec<String> = track_ids
+        .iter()
+        .filter_map(|id| {
+            statement
+                .query_row([id], |row| row.get::<_, String>(0))
+                .ok()
+        })
+        .collect();
+    drop(statement);
+    let placeholders = track_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+    tx.execute(
+        &format!("UPDATE queue_state SET current_entry_id = NULL WHERE current_entry_id IN (SELECT entry_id FROM queue_items WHERE track_id IN ({placeholders}))"),
+        rusqlite::params_from_iter(track_ids),
+    )?;
+    tx.execute(
+        &format!("DELETE FROM queue_items WHERE track_id IN ({placeholders})"),
+        rusqlite::params_from_iter(track_ids),
+    )?;
+    tx.execute(
+        &format!("DELETE FROM playlist_entries WHERE track_id IN ({placeholders})"),
+        rusqlite::params_from_iter(track_ids),
+    )?;
+    tx.execute(
+        &format!("DELETE FROM tag_edits WHERE track_id IN ({placeholders})"),
+        rusqlite::params_from_iter(track_ids),
+    )?;
+    let removed = tx.execute(
+        &format!("DELETE FROM tracks WHERE id IN ({placeholders})"),
+        rusqlite::params_from_iter(track_ids),
+    )?;
+    tx.commit()?;
+    let mut failed = Vec::new();
+    if delete_files {
+        for path in paths {
+            if std::fs::remove_file(&path).is_err() {
+                failed.push(path);
+            }
+        }
+    }
+    Ok((removed as i64, failed))
+}
+
+pub fn duplicates(conn: &Connection) -> Result<Vec<Vec<TrackRow>>> {
+    let mut statement = conn.prepare(
+        "SELECT id,path,title,artist,album,album_artist,track_no,disc_no,year,genre,
+                duration_ms,format,sample_rate,channels,bitrate,missing,art_hash
+         FROM tracks WHERE missing = 0 ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, title COLLATE NOCASE",
+    )?;
+    let rows = statement
+        .query_map([], track_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut groups: HashMap<String, Vec<TrackRow>> = HashMap::new();
+    for row in rows {
+        let key = format!(
+            "{}|{}|{}|{}",
+            row.title.clone().unwrap_or_default().to_lowercase(),
+            row.artist.clone().unwrap_or_default().to_lowercase(),
+            row.album.clone().unwrap_or_default().to_lowercase(),
+            row.duration_ms / 1000
+        );
+        groups.entry(key).or_default().push(row);
+    }
+    Ok(groups
+        .into_values()
+        .filter(|group| group.len() > 1)
+        .collect())
 }
 
 pub fn scan(
