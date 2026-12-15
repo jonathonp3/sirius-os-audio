@@ -46,6 +46,8 @@ struct State {
     playlist_name: Option<String>,
     playing: bool,
     duration_ms: i64,
+    seeking: bool,
+    seek_grace: u8,
     art_id: Option<String>,
 }
 
@@ -113,6 +115,8 @@ fn build_ui(app: &adw::Application) {
         playlist_name: None,
         playing: false,
         duration_ms: 0,
+        seeking: false,
+        seek_grace: 0,
         art_id: None,
     }));
 
@@ -940,6 +944,11 @@ fn wire_controls(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         .connect_change_value(move |_, _, value| {
             let duration = s.borrow().duration_ms;
             if duration > 0 {
+                {
+                    let mut state = s.borrow_mut();
+                    state.seeking = true;
+                    state.seek_grace = 5;
+                }
                 let _: Result<serde_json::Value, _> = s.borrow().client.call_value(
                     "player.seek",
                     serde_json::json!({ "position_ms": value as i64 }),
@@ -974,7 +983,20 @@ fn wire_events(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, window: adw::Application
                         .get("position_ms")
                         .and_then(serde_json::Value::as_i64)
                     {
-                        update_position(&u, position, duration);
+                        let mut state = s.borrow_mut();
+                        if state.seeking {
+                            if state.seek_grace > 0 {
+                                state.seek_grace -= 1;
+                            }
+                            if state.seek_grace == 0 {
+                                state.seeking = false;
+                            }
+                        }
+                        let seeking = state.seeking;
+                        drop(state);
+                        if !seeking {
+                            update_position(&u, position, duration);
+                        }
                     }
                 }
                 "player.state" => {

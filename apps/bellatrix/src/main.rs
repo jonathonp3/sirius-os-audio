@@ -93,6 +93,7 @@ struct Bellatrix {
     duration_ms: i64,
     seeking: bool,
     seek_value: i64,
+    seek_grace: u8,
     volume: f64,
     palette: Vec<Color32>,
     art_path: Option<PathBuf>,
@@ -152,6 +153,7 @@ impl Bellatrix {
             duration_ms: 0,
             seeking: false,
             seek_value: 0,
+            seek_grace: 0,
             volume: 0.8,
             palette: Vec::new(),
             art_path: None,
@@ -1026,7 +1028,14 @@ impl Bellatrix {
 
     fn apply_player(&mut self, player: PlayerStateResult) {
         self.playing = player.state == "playing";
-        if !self.seeking {
+        if self.seeking {
+            if self.seek_grace > 0 {
+                self.seek_grace -= 1;
+            }
+            if self.seek_grace == 0 {
+                self.seeking = false;
+            }
+        } else {
             self.position_ms = player.position_ms;
         }
         self.duration_ms = player.duration_ms;
@@ -2000,11 +2009,14 @@ impl Bellatrix {
                 );
                 if slider.dragged() {
                     self.seeking = true;
+                    self.seek_grace = 2;
                     self.seek_value = position;
                     self.position_ms = position;
                 }
                 if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
-                    self.seeking = false;
+                    self.seeking = true;
+                    self.seek_value = position;
+                    self.seek_grace = 4;
                     self.position_ms = position;
                     if let Some(client) = self.client.as_ref() {
                         let _: Result<serde_json::Value, _> = client.call_value(
