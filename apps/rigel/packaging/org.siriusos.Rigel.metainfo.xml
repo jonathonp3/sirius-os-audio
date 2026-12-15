@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.17" date="2026-12-15">
+      <description><p>Reliable library reset.</p></description>
+    </release>
     <release version="0.1.16" date="2026-12-15">
       <description><p>Light/dark themes, playlist viewing and reliable reset.</p></description>
     </release>
