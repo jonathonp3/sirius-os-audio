@@ -69,7 +69,7 @@ fn build_ui(app: &adw::Application) {
     };
     mpris::spawn(client.clone());
     let (tray_sender, tray_receiver) = std::sync::mpsc::channel();
-    let tray_available = sirius_audio_tray::spawn(
+    sirius_audio_tray::spawn(
         "sirius-audio-rigel",
         "Rigel",
         "org.siriusos.Rigel",
@@ -91,13 +91,14 @@ fn build_ui(app: &adw::Application) {
         .default_width(1080)
         .default_height(760)
         .build();
-    if tray_available {
-        let hide_window = window.clone();
-        window.connect_close_request(move |_| {
-            hide_window.set_visible(false);
-            glib::Propagation::Stop
-        });
-    }
+    let close_client = client.clone();
+    window.connect_close_request(move |_| {
+        if sirius_audio_tray::owned_daemon() {
+            let _: Result<serde_json::Value, _> =
+                close_client.call_value("system.shutdown", serde_json::json!({}));
+        }
+        glib::Propagation::Proceed
+    });
     let tray_window = window.clone();
     let tray_client = client.clone();
     glib::timeout_add_local(Duration::from_millis(100), move || {

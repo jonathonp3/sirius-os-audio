@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.13" date="2026-12-15">
+      <description><p>Window close quits cleanly; tray Hide provides background mode.</p></description>
+    </release>
     <release version="0.1.12" date="2026-12-15">
       <description><p>Tray hide action and concurrent scan support.</p></description>
     </release>
