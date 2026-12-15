@@ -15,6 +15,12 @@ use sirius_audio_protocol::player::{
     PlayerDevicesResult, PlayerPlayParams, PlayerSetDeviceParams, PlayerSetDeviceResult,
     PlayerStateParams, PlayerStateResult, PlayerVolumeParams,
 };
+use sirius_audio_protocol::playlist::{
+    PlaylistAddParams, PlaylistAddResult, PlaylistCreateParams, PlaylistCreateResult,
+    PlaylistDeleteParams, PlaylistEntry, PlaylistExportParams, PlaylistExportResult,
+    PlaylistGetParams, PlaylistGetResult, PlaylistListResult, PlaylistRemoveParams,
+    PlaylistRemoveResult, PlaylistRenameParams, PlaylistReorderParams, PlaylistSummary,
+};
 use sirius_audio_protocol::queue::{QueueAddParams, QueueGetResult, QueueItem, QueueReorderParams};
 use sirius_audio_protocol::visualizer::{VisualizerSubscribeParams, VisualizerSubscribeResult};
 use sirius_audio_protocol::{EmptyParams, Event};
@@ -23,12 +29,15 @@ use sirius_audio_protocol::{EmptyParams, Event};
 enum View {
     Library,
     Queue,
+    Playlist,
 }
 
 enum RowAction {
     Play(i64),
     Toggle(i64),
     Move(usize, i32),
+    RemovePlaylistEntry(i64),
+    MovePlaylist(usize, i32),
 }
 
 struct TagEditor {
@@ -66,6 +75,12 @@ struct Bellatrix {
     status: String,
     selected: HashSet<i64>,
     editor: Option<TagEditor>,
+    playlists: Vec<PlaylistSummary>,
+    selected_playlist: Option<i64>,
+    playlist_entries: Vec<PlaylistEntry>,
+    new_playlist: String,
+    rename_playlist: Option<(i64, String)>,
+    confirm_delete: Option<i64>,
     scanning: bool,
     scan_state: String,
     scan_files: i64,
@@ -100,6 +115,12 @@ impl Bellatrix {
             status: String::new(),
             selected: HashSet::new(),
             editor: None,
+            playlists: Vec::new(),
+            selected_playlist: None,
+            playlist_entries: Vec::new(),
+            new_playlist: String::new(),
+            rename_playlist: None,
+            confirm_delete: None,
             scanning: false,
             scan_state: String::new(),
             scan_files: 0,
@@ -163,6 +184,213 @@ impl Bellatrix {
         );
         if let Ok(search) = search {
             self.tracks = search.tracks;
+        }
+        if let Ok(playlists) = client.call::<PlaylistListResult>("playlist.list", &EmptyParams {}) {
+            self.playlists = playlists.playlists;
+        }
+        if let Some(id) = self.selected_playlist {
+            if let Ok(playlist) =
+                client.call::<PlaylistGetResult>("playlist.get", &PlaylistGetParams { id })
+            {
+                self.playlist_entries = playlist.entries;
+            }
+        }
+    }
+
+    fn select_playlist(&mut self, id: i64) {
+        self.selected_playlist = Some(id);
+        self.view = View::Playlist;
+        if let Some(client) = self.client.as_ref() {
+            if let Ok(playlist) =
+                client.call::<PlaylistGetResult>("playlist.get", &PlaylistGetParams { id })
+            {
+                self.playlist_entries = playlist.entries;
+            }
+        }
+    }
+
+    fn create_playlist(&mut self) {
+        let name = self.new_playlist.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let Some(client) = self.client.as_ref() else {
+            return;
+        };
+        if let Ok(created) =
+            client.call::<PlaylistCreateResult>("playlist.create", &PlaylistCreateParams { name })
+        {
+            self.new_playlist.clear();
+            self.selected_playlist = Some(created.id);
+            self.view = View::Playlist;
+            self.refresh();
+            self.select_playlist(created.id);
+            self.status = format!("Created {}", created.name);
+        }
+    }
+
+    fn add_selected_to_playlist(&mut self) {
+        let (Some(id), Some(client)) = (self.selected_playlist, self.client.as_ref()) else {
+            return;
+        };
+        if self.selected.is_empty() {
+            self.status = "Select library tracks first".into();
+            return;
+        }
+        let track_ids: Vec<i64> = self.selected.iter().copied().collect();
+        let result: Result<PlaylistAddResult, _> = client.call(
+            "playlist.add",
+            &PlaylistAddParams {
+                id,
+                track_ids,
+                position: None,
+            },
+        );
+        match result {
+            Ok(result) => {
+                self.playlist_entries = result.entries;
+                self.selected.clear();
+                self.refresh();
+            }
+            Err(error) => self.status = format!("Add failed: {error}"),
+        }
+    }
+
+    fn remove_playlist_entry(&mut self, entry_id: i64) {
+        let (Some(id), Some(client)) = (self.selected_playlist, self.client.as_ref()) else {
+            return;
+        };
+        let result: Result<PlaylistRemoveResult, _> = client.call(
+            "playlist.remove",
+            &PlaylistRemoveParams {
+                id,
+                entry_ids: vec![entry_id],
+            },
+        );
+        if let Ok(result) = result {
+            self.playlist_entries = result.entries;
+            self.refresh();
+        }
+    }
+
+    fn move_playlist_entry(&mut self, index: usize, delta: i32) {
+        let Some(id) = self.selected_playlist else {
+            return;
+        };
+        let target = index as i32 + delta;
+        if target < 0 || target as usize >= self.playlist_entries.len() {
+            return;
+        }
+        let mut entry_ids: Vec<i64> = self
+            .playlist_entries
+            .iter()
+            .map(|entry| entry.entry_id)
+            .collect();
+        entry_ids.swap(index, target as usize);
+        if let Some(client) = self.client.as_ref() {
+            let result: Result<serde_json::Value, _> =
+                client.call("playlist.reorder", &PlaylistReorderParams { id, entry_ids });
+            if result.is_ok() {
+                self.refresh();
+            }
+        }
+    }
+
+    fn export_selected_playlist(&mut self) {
+        let Some(id) = self.selected_playlist else {
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Export playlist")
+            .add_filter("M3U8", &["m3u8"])
+            .set_file_name("playlist.m3u8")
+            .save_file()
+        else {
+            return;
+        };
+        let Some(client) = self.client.as_ref() else {
+            return;
+        };
+        let result: Result<PlaylistExportResult, _> = client.call(
+            "playlist.export",
+            &PlaylistExportParams {
+                id,
+                path: path.to_string_lossy().to_string(),
+                format: Some("m3u8".into()),
+                relative: Some(true),
+                force: Some(true),
+                missing: Some("fail".into()),
+            },
+        );
+        match result {
+            Ok(result) => self.status = format!("Exported {} tracks", result.count),
+            Err(error) => self.status = format!("Export failed: {error}"),
+        }
+    }
+
+    fn playlist_windows(&mut self, ctx: &egui::Context) {
+        let mut rename_to = None;
+        if let Some((id, name)) = &mut self.rename_playlist {
+            let mut open = true;
+            let mut apply = false;
+            egui::Window::new("Rename playlist")
+                .open(&mut open)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.add(egui::TextEdit::singleline(name).desired_width(280.0));
+                    if ui.button("Rename").clicked() {
+                        apply = true;
+                    }
+                });
+            if apply {
+                rename_to = Some((*id, name.trim().to_string()));
+            }
+            if !open {
+                self.rename_playlist = None;
+            }
+        }
+        if let Some((id, name)) = rename_to {
+            if !name.is_empty() {
+                if let Some(client) = self.client.as_ref() {
+                    let _: Result<serde_json::Value, _> =
+                        client.call("playlist.rename", &PlaylistRenameParams { id, name });
+                }
+                self.rename_playlist = None;
+                self.refresh();
+            }
+        }
+        let mut delete = false;
+        if let Some(id) = self.confirm_delete {
+            let mut open = true;
+            egui::Window::new("Delete playlist")
+                .open(&mut open)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.label("Delete this playlist? The tracks themselves are kept.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Delete").clicked() {
+                            delete = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.confirm_delete = None;
+                        }
+                    });
+                });
+            if !open {
+                self.confirm_delete = None;
+            }
+            let _ = id;
+        }
+        if delete {
+            if let (Some(id), Some(client)) = (self.confirm_delete, self.client.as_ref()) {
+                let _: Result<serde_json::Value, _> =
+                    client.call("playlist.delete", &PlaylistDeleteParams { id });
+            }
+            self.confirm_delete = None;
+            self.selected_playlist = None;
+            self.playlist_entries.clear();
+            self.view = View::Library;
+            self.refresh();
         }
     }
 
@@ -487,11 +715,29 @@ impl Bellatrix {
                 .color(Color32::from_rgb(125, 132, 142)),
         );
         ui.add_space(4.0);
-        ui.label(
-            RichText::new("No playlists yet")
-                .size(12.0)
-                .color(Color32::from_rgb(130, 136, 146)),
+        let playlists = self.playlists.clone();
+        for playlist in playlists {
+            let selected =
+                self.view == View::Playlist && self.selected_playlist == Some(playlist.id);
+            if ui
+                .selectable_label(
+                    selected,
+                    format!("  {} ({})", playlist.name, playlist.count),
+                )
+                .clicked()
+            {
+                self.select_playlist(playlist.id);
+            }
+        }
+        ui.add_space(8.0);
+        ui.add(
+            egui::TextEdit::singleline(&mut self.new_playlist)
+                .hint_text("New playlist")
+                .desired_width(150.0),
         );
+        if ui.button("Create playlist").clicked() {
+            self.create_playlist();
+        }
         ui.add_space(14.0);
         if ui.button("Add music folder").clicked() {
             self.add_folder();
@@ -531,6 +777,10 @@ impl Bellatrix {
     }
 
     fn center_panel(&mut self, ui: &mut egui::Ui) {
+        if self.view == View::Playlist {
+            self.playlist_center(ui);
+            return;
+        }
         let (title, subtitle) = if self.view == View::Library {
             ("Library", format!("{} tracks", self.tracks.len()))
         } else {
@@ -664,6 +914,8 @@ impl Bellatrix {
                 }
             }
             Some(RowAction::Move(index, delta)) => self.move_queue(index, delta),
+            Some(RowAction::RemovePlaylistEntry(entry)) => self.remove_playlist_entry(entry),
+            Some(RowAction::MovePlaylist(index, delta)) => self.move_playlist_entry(index, delta),
             None => {}
         }
     }
@@ -842,6 +1094,116 @@ impl Bellatrix {
         }
     }
 
+    fn playlist_center(&mut self, ui: &mut egui::Ui) {
+        let Some(id) = self.selected_playlist else {
+            ui.add_space(24.0);
+            ui.label(
+                RichText::new("Create or select a playlist")
+                    .size(16.0)
+                    .color(Color32::from_rgb(150, 156, 166)),
+            );
+            return;
+        };
+        let name = self
+            .playlists
+            .iter()
+            .find(|playlist| playlist.id == id)
+            .map(|playlist| playlist.name.clone())
+            .unwrap_or_else(|| "Playlist".into());
+        ui.add_space(12.0);
+        let mut rename = false;
+        let mut delete = false;
+        let mut export = false;
+        let mut add = false;
+        ui.horizontal(|ui| {
+            ui.heading(&name);
+            ui.label(
+                RichText::new(format!("{} entries", self.playlist_entries.len()))
+                    .size(12.0)
+                    .color(Color32::from_rgb(145, 151, 162)),
+            );
+            if ui.button("Rename").clicked() {
+                rename = true;
+            }
+            if ui.button("Delete").clicked() {
+                delete = true;
+            }
+            if ui.button("Export M3U8").clicked() {
+                export = true;
+            }
+            if ui.button("Add selected").clicked() {
+                add = true;
+            }
+        });
+        if rename {
+            self.rename_playlist = Some((id, name));
+        }
+        if delete {
+            self.confirm_delete = Some(id);
+        }
+        if export {
+            self.export_selected_playlist();
+        }
+        if add {
+            self.add_selected_to_playlist();
+        }
+        ui.separator();
+        let entries = self.playlist_entries.clone();
+        let mut action = None;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (index, entry) in entries.iter().enumerate() {
+                    let selected = self
+                        .current
+                        .as_ref()
+                        .is_some_and(|current| current.id == entry.track.id);
+                    ui.horizontal(|ui| {
+                        if ui.small_button("↑").clicked() {
+                            action = Some(RowAction::MovePlaylist(index, -1));
+                        }
+                        if ui.small_button("↓").clicked() {
+                            action = Some(RowAction::MovePlaylist(index, 1));
+                        }
+                        if ui.small_button("Remove").clicked() {
+                            action = Some(RowAction::RemovePlaylistEntry(entry.entry_id));
+                        }
+                        let response = ui.add(
+                            egui::Button::new(
+                                RichText::new(format!(
+                                    "{}\n{} · {}",
+                                    entry.track.title.as_deref().unwrap_or("Untitled"),
+                                    entry.track.artist.as_deref().unwrap_or("Unknown artist"),
+                                    entry.track.album.as_deref().unwrap_or("Unknown album")
+                                ))
+                                .size(13.0)
+                                .color(if selected {
+                                    Color32::from_rgb(180, 205, 255)
+                                } else {
+                                    Color32::from_rgb(225, 228, 233)
+                                }),
+                            )
+                            .fill(if selected {
+                                Color32::from_rgb(32, 40, 55)
+                            } else {
+                                Color32::TRANSPARENT
+                            })
+                            .min_size(Vec2::new(ui.available_width(), 42.0)),
+                        );
+                        if response.clicked() {
+                            action = Some(RowAction::Play(entry.track.id));
+                        }
+                    });
+                }
+            });
+        match action {
+            Some(RowAction::Play(track_id)) => self.play(track_id),
+            Some(RowAction::RemovePlaylistEntry(entry)) => self.remove_playlist_entry(entry),
+            Some(RowAction::MovePlaylist(index, delta)) => self.move_playlist_entry(index, delta),
+            _ => {}
+        }
+    }
+
     fn right_panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(10.0);
         let art_size = 280.0;
@@ -1015,6 +1377,7 @@ impl eframe::App for Bellatrix {
         self.drain_events();
         self.tag_window(ctx);
         self.settings_window(ctx);
+        self.playlist_windows(ctx);
         if let Some(error) = &self.error {
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.centered_and_justified(|ui| ui.label(RichText::new(error).size(16.0)));
