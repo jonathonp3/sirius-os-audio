@@ -2,7 +2,9 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui;
@@ -119,6 +121,8 @@ struct Bellatrix {
     duplicates: Option<DuplicatesResult>,
     delete_duplicate_files: bool,
     tray_available: bool,
+    hidden_for_tray: bool,
+    tray_show_pending: Arc<AtomicBool>,
     zoom: f32,
     theme_choice: String,
     confirm_reset: bool,
@@ -172,6 +176,8 @@ impl Bellatrix {
             duplicates: None,
             delete_duplicate_files: false,
             tray_available: false,
+            hidden_for_tray: false,
+            tray_show_pending: Arc::new(AtomicBool::new(false)),
             zoom: 1.0,
             theme_choice: sirius_audio_theme::current_name(),
             confirm_reset: false,
@@ -185,10 +191,12 @@ impl Bellatrix {
         );
         acquire_instance(tray_sender);
         let tray_ctx = cc.egui_ctx.clone();
+        let show_pending = app.tray_show_pending.clone();
         std::thread::spawn(move || {
             while let Ok(action) = tray_receiver.recv() {
                 match action {
                     sirius_audio_tray::Action::Show => {
+                        show_pending.store(true, Ordering::SeqCst);
                         tray_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                         tray_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                         tray_ctx.request_repaint();
@@ -2147,7 +2155,11 @@ impl Bellatrix {
 
 impl eframe::App for Bellatrix {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if ctx.input(|input| input.viewport().close_requested()) {
+        if self.tray_show_pending.swap(false, Ordering::SeqCst) {
+            self.hidden_for_tray = false;
+        }
+        if ctx.input(|input| input.viewport().close_requested()) && !self.hidden_for_tray {
+            self.hidden_for_tray = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
