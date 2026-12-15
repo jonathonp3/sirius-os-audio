@@ -68,6 +68,13 @@ fn build_ui(app: &adw::Application) {
         }
     };
     mpris::spawn(client.clone());
+    let (tray_sender, tray_receiver) = std::sync::mpsc::channel();
+    let tray_available = sirius_audio_tray::spawn(
+        "sirius-audio-rigel",
+        "Rigel",
+        "org.siriusos.Rigel",
+        tray_sender,
+    );
     let state = Rc::new(RefCell::new(State {
         client: client.clone(),
         current: None,
@@ -84,6 +91,30 @@ fn build_ui(app: &adw::Application) {
         .default_width(1080)
         .default_height(760)
         .build();
+    if tray_available {
+        let hide_window = window.clone();
+        window.connect_close_request(move |_| {
+            hide_window.set_visible(false);
+            glib::Propagation::Stop
+        });
+    }
+    let tray_window = window.clone();
+    let tray_client = client.clone();
+    glib::timeout_add_local(Duration::from_millis(100), move || {
+        while let Ok(action) = tray_receiver.try_recv() {
+            match action {
+                sirius_audio_tray::Action::Show => tray_window.present(),
+                sirius_audio_tray::Action::Quit => {
+                    if sirius_audio_tray::owned_daemon() {
+                        let _: Result<serde_json::Value, _> =
+                            tray_client.call_value("system.shutdown", serde_json::json!({}));
+                    }
+                    std::process::exit(0);
+                }
+            }
+        }
+        ControlFlow::Continue
+    });
 
     install_css();
     let art = gtk::Picture::new();

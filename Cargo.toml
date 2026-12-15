@@ -5,6 +5,7 @@ members = [
     "crates/engine",
     "crates/client",
     "crates/theme",
+    "crates/tray",
     "apps/rigel",
     "apps/bellatrix",
 ]

@@ -110,6 +110,8 @@ struct Bellatrix {
     shuffle: bool,
     duplicates: Option<DuplicatesResult>,
     delete_duplicate_files: bool,
+    tray_available: bool,
+    tray_receiver: Option<Receiver<sirius_audio_tray::Action>>,
 }
 
 impl Bellatrix {
@@ -155,7 +157,17 @@ impl Bellatrix {
             shuffle: false,
             duplicates: None,
             delete_duplicate_files: false,
+            tray_available: false,
+            tray_receiver: None,
         };
+        let (tray_sender, tray_receiver) = std::sync::mpsc::channel();
+        app.tray_available = sirius_audio_tray::spawn(
+            "sirius-audio-bellatrix",
+            "Bellatrix",
+            "org.siriusos.Bellatrix",
+            tray_sender,
+        );
+        app.tray_receiver = Some(tray_receiver);
         app.configure_style(&cc.egui_ctx);
         match Client::connect_default() {
             Ok(client) => {
@@ -1764,6 +1776,33 @@ impl Bellatrix {
 
 impl eframe::App for Bellatrix {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.tray_available && ctx.input(|input| input.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+        let mut actions = Vec::new();
+        if let Some(receiver) = &self.tray_receiver {
+            while let Ok(action) = receiver.try_recv() {
+                actions.push(action);
+            }
+        }
+        for action in actions {
+            match action {
+                sirius_audio_tray::Action::Show => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                }
+                sirius_audio_tray::Action::Quit => {
+                    if sirius_audio_tray::owned_daemon() {
+                        if let Some(client) = self.client.as_ref() {
+                            let _: Result<serde_json::Value, _> =
+                                client.call_value("system.shutdown", serde_json::json!({}));
+                        }
+                    }
+                    std::process::exit(0);
+                }
+            }
+        }
         ctx.request_repaint_after(Duration::from_millis(50));
         self.ensure_texture(ctx);
         self.drain_events();

@@ -23,8 +23,10 @@ cat > "$APPDIR/AppRun" <<'RUN'
 HERE=$(dirname "$(readlink -f "$0")")
 SOCKET_DIR="${XDG_RUNTIME_DIR:-/tmp}"
 SOCKET="$SOCKET_DIR/sirius-audio.sock"
+OWNED=0
 if [ ! -S "$SOCKET" ]; then
   "$HERE/usr/lib/sirius-audio/sirius-audio" daemon >/tmp/sirius-audio-daemon.log 2>&1 &
+  OWNED=1
   i=0
   while [ $i -lt 50 ]; do
     [ -S "$SOCKET" ] && break
@@ -32,6 +34,7 @@ if [ ! -S "$SOCKET" ]; then
     i=$((i + 1))
   done
 fi
+export SIRIUS_AUDIO_SHUTDOWN_ON_QUIT="$OWNED"
 exec "$HERE/usr/bin/rigel" "$@"
 RUN
 chmod +x "$APPDIR/AppRun"

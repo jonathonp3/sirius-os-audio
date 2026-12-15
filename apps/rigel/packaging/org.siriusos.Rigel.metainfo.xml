@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.7" date="2026-12-15">
+      <description><p>System tray, hide-to-tray and clean quit lifecycle.</p></description>
+    </release>
     <release version="0.1.6" date="2026-12-15">
       <description><p>Custom themes, missing/duplicate cleanup and playlist sorting.</p></description>
     </release>
