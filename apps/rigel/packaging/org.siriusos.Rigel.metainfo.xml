@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.19" date="2026-12-15">
+      <description><p>Refresh library after scans and support shared library updates.</p></description>
+    </release>
     <release version="0.1.18" date="2026-12-15">
       <description><p>Light/dark theme loader fix.</p></description>
     </release>

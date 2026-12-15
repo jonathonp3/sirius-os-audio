@@ -49,6 +49,7 @@ enum RowAction {
     MovePlaylist(usize, i32),
     EditTags(i64),
     AddToPlaylist(i64, i64),
+    AddSelectedToPlaylist,
 }
 
 enum CoverEdit {
@@ -202,7 +203,7 @@ impl Bellatrix {
                         tray_ctx.request_repaint();
                     }
                     sirius_audio_tray::Action::Hide => {
-                        tray_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                        tray_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                     }
                     sirius_audio_tray::Action::Quit => {
                         if let Ok(client) = Client::connect_default() {
@@ -1408,6 +1409,14 @@ impl Bellatrix {
                                     action = Some(RowAction::AddToPlaylist(track.id, target));
                                     ui.close_menu();
                                 }
+                                if self.selected.len() > 1
+                                    && ui
+                                        .button(format!("Add {} selected", self.selected.len()))
+                                        .clicked()
+                                {
+                                    action = Some(RowAction::AddSelectedToPlaylist);
+                                    ui.close_menu();
+                                }
                             }
                             ui.menu_button("Add to playlist", |ui| {
                                 if library_playlists.is_empty() {
@@ -1493,6 +1502,9 @@ impl Bellatrix {
             }
             Some(RowAction::AddToPlaylist(track_id, playlist_id)) => {
                 self.add_track_to_playlist(track_id, playlist_id);
+            }
+            Some(RowAction::AddSelectedToPlaylist) => {
+                self.add_selected_to_playlist();
             }
             None => {}
         }
@@ -2161,7 +2173,7 @@ impl eframe::App for Bellatrix {
         if ctx.input(|input| input.viewport().close_requested()) && !self.hidden_for_tray {
             self.hidden_for_tray = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
         ctx.set_zoom_factor(self.zoom);
         ctx.request_repaint_after(Duration::from_millis(50));

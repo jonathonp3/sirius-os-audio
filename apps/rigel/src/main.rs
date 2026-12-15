@@ -749,6 +749,10 @@ fn wire_events(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, window: adw::Application
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or("scanning");
                     set_status(&u, &format!("Library {state_text}"));
+                    if state_text == "complete" || state_text == "failed" {
+                        s.borrow_mut().show_library = true;
+                        refresh(&u, &s);
+                    }
                 }
                 _ => {}
             }
@@ -782,10 +786,8 @@ fn refresh(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     if let Ok(queue) = result {
         let tracks: Vec<Track> = queue.items.into_iter().map(|item| item.track).collect();
         state.borrow_mut().queue = tracks.clone();
-        if tracks.is_empty() {
-            if let Ok(library) = library {
-                state.borrow_mut().library = library.tracks;
-            }
+        if let Ok(library) = library {
+            state.borrow_mut().library = library.tracks;
         }
         render_list(ui, state);
     } else if let Err(error) = result {
