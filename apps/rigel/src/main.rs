@@ -336,7 +336,7 @@ fn build_ui(app: &adw::Application) {
     let button_state = state.clone();
     let button_ui = ui.clone();
     library_button.connect_clicked(move |_| {
-        {
+        let show_playlists = {
             let mut state = button_state.borrow_mut();
             if state.show_library {
                 state.show_library = false;
@@ -347,8 +347,13 @@ fn build_ui(app: &adw::Application) {
                 state.show_library = true;
                 state.show_playlists = false;
             }
+            state.show_playlists
+        };
+        if show_playlists {
+            refresh(&button_ui, &button_state);
+        } else {
+            render_list(&button_ui, &button_state);
         }
-        render_list(&button_ui, &button_state);
     });
     let target_state = state.clone();
     playlist_drop.connect_selected_notify(move |drop| {
@@ -754,6 +759,8 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
     let playlist_button = gtk::Button::with_label("Create playlist");
     let playlist_client = state.borrow().client.clone();
     let playlist_status = status.clone();
+    let playlist_ui = ui.clone();
+    let playlist_state = state.clone();
     playlist_button.connect_clicked(move |_| {
         let name = playlist_entry.text().to_string();
         if name.trim().is_empty() {
@@ -765,6 +772,7 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
         {
             playlist_status.set_text(&format!("Created {}", created.name));
             playlist_entry.set_text("");
+            refresh(&playlist_ui, &playlist_state);
         }
     });
     playlist_box.append(&playlist_button);
