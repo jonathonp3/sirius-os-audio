@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.24" date="2026-12-15">
+      <description><p>Remove deleted music-folder rows immediately in Settings.</p></description>
+    </release>
     <release version="0.1.23" date="2026-12-15">
       <description><p>Fix startup RefCell panic in playlist loading.</p></description>
     </release>

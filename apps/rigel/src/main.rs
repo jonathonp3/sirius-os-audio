@@ -466,15 +466,22 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
             let remove_status = status.clone();
             let remove_ui = ui.clone();
             let remove_state = state.clone();
+            let remove_row = row.clone();
+            let remove_box = roots_box.clone();
             remove.connect_clicked(move |_| {
-                let _: Result<serde_json::Value, _> = remove_client.call(
+                let result: Result<serde_json::Value, _> = remove_client.call(
                     "library.remove_root",
                     &RemoveRootParams {
                         path: remove_path.clone(),
                         purge: Some(true),
                     },
                 );
-                remove_status.set_text("Removed folder and its tracks");
+                if result.is_ok() {
+                    remove_box.remove(&remove_row);
+                    remove_status.set_text("Removed folder and its tracks");
+                } else {
+                    remove_status.set_text("Could not remove folder");
+                }
                 refresh(&remove_ui, &remove_state);
             });
             row.append(&remove);
