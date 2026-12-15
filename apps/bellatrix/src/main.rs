@@ -678,21 +678,25 @@ impl Bellatrix {
                         .strong()
                         .color(rgb(theme::current().muted_rgb())),
                 );
-                for root in self.roots.clone() {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(&root.path)
-                                .size(12.0)
-                                .color(rgb(theme::current().text_rgb())),
-                        );
-                        if ui.small_button("Rescan").clicked() {
-                            rescan = Some(root.path.clone());
-                        }
-                        if ui.small_button("Remove").clicked() {
-                            remove_root = Some(root.path.clone());
+                egui::ScrollArea::vertical()
+                    .max_height(180.0)
+                    .show(ui, |ui| {
+                        for root in self.roots.clone() {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(&root.path)
+                                        .size(12.0)
+                                        .color(rgb(theme::current().text_rgb())),
+                                );
+                                if ui.small_button("Rescan").clicked() {
+                                    rescan = Some(root.path.clone());
+                                }
+                                if ui.small_button("Remove").clicked() {
+                                    remove_root = Some(root.path.clone());
+                                }
+                            });
                         }
                     });
-                }
                 if self.roots.is_empty() {
                     ui.label(
                         RichText::new("No library roots")
@@ -1011,7 +1015,7 @@ impl Bellatrix {
         if let Some(track) = player.track {
             self.current = Some(track);
         }
-        if changed {
+        if changed || (self.art.is_none() && self.current.is_some()) {
             self.load_art();
         }
     }
@@ -1348,6 +1352,10 @@ impl Bellatrix {
         if self.view == View::Library {
             let tracks = &self.tracks;
             let library_playlists = self.playlists.clone();
+            let library_target = self.playlist_target.or(self.selected_playlist);
+            let target_name = library_target
+                .and_then(|id| self.playlists.iter().find(|playlist| playlist.id == id))
+                .map(|playlist| playlist.name.clone());
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show_rows(ui, 46.0, tracks.len(), |ui, row_range| {
@@ -1370,16 +1378,28 @@ impl Bellatrix {
                                 .color(rgb(theme::current().text_rgb())),
                             )
                             .fill(if selected {
-                                rgb(theme::current().accent_tint_rgb())
+                                selection_fill()
                             } else {
                                 Color32::TRANSPARENT
                             })
                             .min_size(Vec2::new(ui.available_width(), 42.0)),
                         );
                         response.context_menu(|ui| {
+                            if ui.button("Play").clicked() {
+                                action = Some(RowAction::Play(track.id));
+                                ui.close_menu();
+                            }
                             if ui.button("Edit tags").clicked() {
                                 action = Some(RowAction::EditTags(track.id));
                                 ui.close_menu();
+                            }
+                            if let (Some(target), Some(name)) =
+                                (library_target, target_name.clone())
+                            {
+                                if ui.button(format!("Add to {name}")).clicked() {
+                                    action = Some(RowAction::AddToPlaylist(track.id, target));
+                                    ui.close_menu();
+                                }
                             }
                             ui.menu_button("Add to playlist", |ui| {
                                 if library_playlists.is_empty() {
@@ -1431,7 +1451,7 @@ impl Bellatrix {
                                     .color(rgb(theme::current().text_rgb())),
                                 )
                                 .fill(if selected {
-                                    rgb(theme::current().accent_tint_rgb())
+                                    selection_fill()
                                 } else {
                                     Color32::TRANSPARENT
                                 })
@@ -1862,7 +1882,7 @@ impl Bellatrix {
                                 .color(rgb(theme::current().text_rgb())),
                             )
                             .fill(if selected {
-                                rgb(theme::current().accent_tint_rgb())
+                                selection_fill()
                             } else {
                                 Color32::TRANSPARENT
                             })
@@ -2280,6 +2300,11 @@ fn mixed_number(tracks: &[Track], get: &dyn Fn(&Track) -> Option<i64>) -> (Strin
             false,
         )
     }
+}
+
+fn selection_fill() -> Color32 {
+    let (r, g, b) = theme::current().accent_rgb();
+    Color32::from_rgba_unmultiplied(r, g, b, 70)
 }
 
 fn rgb(value: (u8, u8, u8)) -> Color32 {

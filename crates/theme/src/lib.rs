@@ -172,7 +172,8 @@ pub fn set_theme(spec: &str) -> bool {
 
 pub fn save_builtin(spec: &str) -> bool {
     let palette = match spec {
-        "ant" => ant(),
+        "ant" | "dark" => ant(),
+        "ant-light" | "light" => ant_light(),
         "sweet" => sweet(),
         _ => return false,
     };
@@ -196,8 +197,14 @@ pub fn save_builtin(spec: &str) -> bool {
 
 fn select(spec: &str) -> Option<Palette> {
     let spec = spec.trim();
-    if spec.eq_ignore_ascii_case("ant") {
+    if spec.eq_ignore_ascii_case("ant") || spec.eq_ignore_ascii_case("dark") {
         return Some(ant());
+    }
+    if spec.eq_ignore_ascii_case("ant-light")
+        || spec.eq_ignore_ascii_case("ant_light")
+        || spec.eq_ignore_ascii_case("light")
+    {
+        return Some(ant_light());
     }
     if spec.eq_ignore_ascii_case("sweet") {
         return Some(sweet());
