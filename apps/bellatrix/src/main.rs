@@ -580,13 +580,15 @@ impl Bellatrix {
     }
 
     fn add_folder(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Add music folder")
-            .pick_folder()
+        let Some(paths) = rfd::FileDialog::new()
+            .set_title("Add music folders")
+            .pick_folders()
         else {
             return;
         };
-        self.scan_path(path.to_string_lossy().to_string());
+        for path in paths {
+            self.scan_path(path.to_string_lossy().to_string());
+        }
     }
 
     fn scan_path(&mut self, path: String) {

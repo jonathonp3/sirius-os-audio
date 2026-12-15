@@ -1,5 +1,6 @@
 use gtk4 as gtk;
 use gtk4::gdk;
+use gtk4::gio::prelude::ListModelExt;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -36,6 +37,7 @@ struct State {
     library: Vec<Track>,
     selected: HashSet<i64>,
     selection_anchor: Option<i64>,
+    selection_focus: Option<i64>,
     selection_order: Vec<i64>,
     selection_target: Option<i64>,
     playlists: Vec<PlaylistSummary>,
@@ -102,6 +104,7 @@ fn build_ui(app: &adw::Application) {
         library: Vec::new(),
         selected: HashSet::new(),
         selection_anchor: None,
+        selection_focus: None,
         selection_order: Vec::new(),
         selection_target: None,
         playlists: Vec::new(),
@@ -246,6 +249,7 @@ fn build_ui(app: &adw::Application) {
     let queue_list = gtk::ListBox::new();
     queue_list.set_selection_mode(gtk::SelectionMode::None);
     queue_list.set_activate_on_single_click(true);
+    queue_list.set_focusable(true);
     queue_list.add_css_class("track-list");
     let scrolled = gtk::ScrolledWindow::new();
     scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -390,7 +394,10 @@ fn build_ui(app: &adw::Application) {
             },
         );
         if result.is_ok() {
-            add_state.borrow_mut().selected.clear();
+            let mut state = add_state.borrow_mut();
+            state.selected.clear();
+            state.selection_focus = None;
+            drop(state);
             set_status(
                 &add_ui,
                 &format!("Added {} track(s) to playlist", track_ids.len()),
@@ -400,6 +407,54 @@ fn build_ui(app: &adw::Application) {
             set_status(&add_ui, "Could not add selected tracks");
         }
     });
+    let key_controller = gtk::EventControllerKey::new();
+    let key_state = state.clone();
+    let key_ui = ui.clone();
+    key_controller.connect_key_pressed(move |controller, key, _, _| {
+        if !controller
+            .current_event_state()
+            .contains(gdk::ModifierType::SHIFT_MASK)
+        {
+            return glib::Propagation::Proceed;
+        }
+        let delta = match key {
+            gdk::Key::Up => -1,
+            gdk::Key::Down => 1,
+            _ => return glib::Propagation::Proceed,
+        };
+        let mut state = key_state.borrow_mut();
+        let order = state.selection_order.clone();
+        if order.is_empty() {
+            return glib::Propagation::Proceed;
+        }
+        let anchor = state.selection_anchor.unwrap_or(order[0]);
+        let focus = state.selection_focus.unwrap_or(anchor);
+        let focus_index = order.iter().position(|id| *id == focus).unwrap_or(0) as i32;
+        let anchor_index = order
+            .iter()
+            .position(|id| *id == anchor)
+            .unwrap_or(focus_index as usize) as i32;
+        let next = focus_index + delta;
+        if next < 0 || next as usize >= order.len() {
+            return glib::Propagation::Stop;
+        }
+        let next_id = order[next as usize];
+        let (start, end) = if anchor_index <= next {
+            (anchor_index, next)
+        } else {
+            (next, anchor_index)
+        };
+        state.selected.clear();
+        for id in &order[start as usize..=end as usize] {
+            state.selected.insert(*id);
+        }
+        state.selection_focus = Some(next_id);
+        state.selection_anchor = Some(anchor);
+        drop(state);
+        render_list(&key_ui, &key_state);
+        glib::Propagation::Stop
+    });
+    ui.queue_list.add_controller(key_controller);
     let settings_state = state.clone();
     let settings_window = window.clone();
     let settings_ui = ui.clone();
@@ -571,24 +626,40 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
     let add_button = gtk::Button::with_label("Add music folder");
     let add_client = state.borrow().client.clone();
     let add_status = status.clone();
+    let add_parent = window.clone();
     add_button.connect_clicked(move |_| {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Add music folder")
-            .pick_folder()
-        else {
-            return;
-        };
-        let path = path.to_string_lossy().to_string();
-        let _: Result<serde_json::Value, _> =
-            add_client.call("library.add_root", &AddRootParams { path: path.clone() });
-        let _: Result<serde_json::Value, _> = add_client.call(
-            "library.scan",
-            &sirius_audio_protocol::methods::ScanParams {
-                path: Some(path),
-                full: None,
-            },
-        );
-        add_status.set_text("Scan started");
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title("Add music folders");
+        dialog.set_modal(true);
+        let client = add_client.clone();
+        let status = add_status.clone();
+        let parent = add_parent.clone();
+        dialog.select_multiple_folders(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
+            let Ok(model) = result else { return };
+            let mut paths = Vec::new();
+            for index in 0..model.n_items() {
+                if let Some(file) = model
+                    .item(index)
+                    .and_then(|item| item.downcast::<gtk::gio::File>().ok())
+                {
+                    if let Some(path) = file.path() {
+                        paths.push(path.to_string_lossy().to_string());
+                    }
+                }
+            }
+            for path in &paths {
+                let _: Result<serde_json::Value, _> =
+                    client.call("library.add_root", &AddRootParams { path: path.clone() });
+                let _: Result<serde_json::Value, _> = client.call(
+                    "library.scan",
+                    &sirius_audio_protocol::methods::ScanParams {
+                        path: Some(path.clone()),
+                        full: None,
+                    },
+                );
+            }
+            status.set_text(&format!("Scan started for {} folder(s)", paths.len()));
+        });
     });
     content.append(&add_button);
     let missing_button = gtk::Button::with_label("Remove missing tracks");
@@ -1141,24 +1212,30 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
                     state.selected.insert(track_id);
                 }
                 state.selection_anchor = Some(anchor);
+                state.selection_focus = Some(track_id);
                 drop(state);
                 render_list(&click_ui, &click_state);
+                click_ui.queue_list.grab_focus();
             } else if ctrl {
                 let mut state = click_state.borrow_mut();
                 if !state.selected.remove(&track_id) {
                     state.selected.insert(track_id);
                 }
                 state.selection_anchor = Some(track_id);
+                state.selection_focus = Some(track_id);
                 drop(state);
                 render_list(&click_ui, &click_state);
+                click_ui.queue_list.grab_focus();
             } else {
                 {
                     let mut state = click_state.borrow_mut();
                     state.selected.clear();
                     state.selected.insert(track_id);
                     state.selection_anchor = Some(track_id);
+                    state.selection_focus = Some(track_id);
                 }
                 play_track(&click_ui, &click_state, track_id);
+                click_ui.queue_list.grab_focus();
             }
         });
         row.add_controller(click);

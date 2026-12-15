@@ -1,6 +1,6 @@
 [package]
 name = "rigel"
-version = "0.1.26"
+version = "0.1.27"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
@@ -18,4 +18,3 @@ sirius-audio-client = { path = "../../crates/client" }
 sirius-audio-protocol = { path = "../../crates/protocol" }
 sirius-audio-theme = { path = "../../crates/theme" }
 sirius-audio-tray = { path = "../../crates/tray" }
-rfd = "0.18"
