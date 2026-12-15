@@ -91,6 +91,8 @@ struct Bellatrix {
     playing: bool,
     position_ms: i64,
     duration_ms: i64,
+    seeking: bool,
+    seek_value: i64,
     volume: f64,
     palette: Vec<Color32>,
     art_path: Option<PathBuf>,
@@ -148,6 +150,8 @@ impl Bellatrix {
             playing: false,
             position_ms: 0,
             duration_ms: 0,
+            seeking: false,
+            seek_value: 0,
             volume: 0.8,
             palette: Vec::new(),
             art_path: None,
@@ -1022,7 +1026,9 @@ impl Bellatrix {
 
     fn apply_player(&mut self, player: PlayerStateResult) {
         self.playing = player.state == "playing";
-        self.position_ms = player.position_ms;
+        if !self.seeking {
+            self.position_ms = player.position_ms;
+        }
         self.duration_ms = player.duration_ms;
         self.volume = player.volume;
         let changed = self.current.as_ref().map(|track| track.id)
@@ -1122,7 +1128,9 @@ impl Bellatrix {
                         .get("position_ms")
                         .and_then(serde_json::Value::as_i64)
                     {
-                        self.position_ms = position;
+                        if !self.seeking {
+                            self.position_ms = position;
+                        }
                     }
                 }
                 "player.state" => {
@@ -1979,16 +1987,32 @@ impl Bellatrix {
                     }
                 });
                 ui.add_space(10.0);
-                let progress = if self.duration_ms > 0 {
-                    self.position_ms as f32 / self.duration_ms as f32
+                let duration = self.duration_ms.max(1);
+                let mut position = if self.seeking {
+                    self.seek_value
                 } else {
-                    0.0
+                    self.position_ms
                 };
-                ui.add(
-                    egui::ProgressBar::new(progress)
-                        .show_percentage()
-                        .desired_height(5.0),
+                let slider = ui.add(
+                    egui::Slider::new(&mut position, 0..=duration)
+                        .show_value(false)
+                        .clamping(egui::SliderClamping::Always),
                 );
+                if slider.dragged() {
+                    self.seeking = true;
+                    self.seek_value = position;
+                    self.position_ms = position;
+                }
+                if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
+                    self.seeking = false;
+                    self.position_ms = position;
+                    if let Some(client) = self.client.as_ref() {
+                        let _: Result<serde_json::Value, _> = client.call_value(
+                            "player.seek",
+                            serde_json::json!({ "position_ms": position }),
+                        );
+                    }
+                }
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(format_time(self.position_ms))

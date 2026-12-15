@@ -942,7 +942,7 @@ fn wire_controls(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             if duration > 0 {
                 let _: Result<serde_json::Value, _> = s.borrow().client.call_value(
                     "player.seek",
-                    serde_json::json!({ "position_ms": (value * duration as f64) as i64 }),
+                    serde_json::json!({ "position_ms": value as i64 }),
                 );
             }
             let _ = &u;
