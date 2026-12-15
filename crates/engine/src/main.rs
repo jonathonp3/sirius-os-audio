@@ -13,6 +13,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Check whether the daemon socket accepts connections
+    Ping {
+        /// Unix socket path (default: $XDG_RUNTIME_DIR/sirius-audio.sock)
+        #[arg(long)]
+        socket: Option<PathBuf>,
+    },
     /// Start the daemon
     Daemon {
         /// Database path (default: ~/.local/share/sirius-os-audio/library.db)
@@ -209,6 +215,16 @@ fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
+        Commands::Ping { socket } => {
+            let paths = sirius_audio_engine::paths::Paths::new()
+                .map_err(|error| anyhow::anyhow!("resolving app paths: {error}"))?;
+            let socket = socket.unwrap_or_else(|| paths.socket_path());
+            if sirius_audio_engine::daemon::is_running(&socket) {
+                Ok(())
+            } else {
+                std::process::exit(1);
+            }
+        }
         Commands::Daemon { db, socket } => {
             let paths = sirius_audio_engine::paths::Paths::new()
                 .map_err(|error| anyhow::anyhow!("resolving app paths: {error}"))?;

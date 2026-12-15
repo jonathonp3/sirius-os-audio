@@ -24,12 +24,12 @@ HERE=$(dirname "$(readlink -f "$0")")
 SOCKET_DIR="${XDG_RUNTIME_DIR:-/tmp}"
 SOCKET="$SOCKET_DIR/sirius-audio.sock"
 OWNED=0
-if [ ! -S "$SOCKET" ]; then
+if ! "$HERE/usr/lib/sirius-audio/sirius-audio" ping --socket "$SOCKET" >/dev/null 2>&1; then
   "$HERE/usr/lib/sirius-audio/sirius-audio" daemon >/tmp/sirius-audio-daemon.log 2>&1 &
   OWNED=1
   i=0
   while [ $i -lt 50 ]; do
-    [ -S "$SOCKET" ] && break
+    "$HERE/usr/lib/sirius-audio/sirius-audio" ping --socket "$SOCKET" >/dev/null 2>&1 && break
     sleep 0.1
     i=$((i + 1))
   done

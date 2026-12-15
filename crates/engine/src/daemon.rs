@@ -57,12 +57,19 @@ struct Server {
     art_dir: PathBuf,
 }
 
+pub fn is_running(socket: &Path) -> bool {
+    UnixStream::connect(socket).is_ok()
+}
+
 pub fn serve(db: &Path, socket: &Path) -> Result<()> {
     if let Some(parent) = db.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let conn = crate::db::open_and_migrate(db)?;
     if socket.exists() {
+        if is_running(socket) {
+            anyhow::bail!("daemon already running on {}", socket.display());
+        }
         let _ = std::fs::remove_file(socket);
     }
     if let Some(parent) = socket.parent() {
