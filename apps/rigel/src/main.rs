@@ -232,30 +232,35 @@ fn build_ui(app: &adw::Application) {
 
 fn install_css() {
     let css = r#"
-    window { background-color: #121316; color: #f1f2f4; }
+    window { background-color: #161925; color: #c3c7d1; }
     .now-panel { padding: 18px 24px; }
-    .album-art { border-radius: 12px; background-color: #25282e; }
+    .album-art { border-radius: 12px; background-color: #1f2333; }
     .track-title { font-size: 22px; font-weight: 800; }
-    .track-artist { font-size: 14px; color: #b8bdc6; }
-    .track-album { font-size: 12px; color: #8d939d; }
-    .time { font-size: 11px; color: #9aa0aa; font-feature-settings: "tnum"; }
+    .track-artist { font-size: 14px; color: #aab0bd; }
+    .track-album { font-size: 12px; color: #8b91a1; }
+    .time { font-size: 11px; color: #8b91a1; font-feature-settings: "tnum"; }
     .transport { background: transparent; border: none; box-shadow: none; min-width: 42px; min-height: 42px; }
-    .play-button { min-width: 56px; min-height: 56px; border-radius: 28px; background-color: #5b8cff; color: #08101f; }
-    .section-title { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #9aa0aa; }
-    .dim { font-size: 11px; color: #7d838d; }
-    .status { font-size: 11px; color: #7d838d; padding-top: 4px; }
-    headerbar { background-color: #121316; border-bottom: 1px solid #24272d; box-shadow: none; }
-    .queue-pane { background-color: transparent; border-left: 1px solid #24272d; padding: 18px 20px; }
-    .dock { background-color: transparent; border-top: 1px solid #24272d; padding: 10px 20px; }
+    .play-button { min-width: 56px; min-height: 56px; border-radius: 28px; background-color: #00d3a7; color: #06231d; }
+    .section-title { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #8b91a1; }
+    .dim { font-size: 11px; color: #70768a; }
+    .status { font-size: 11px; color: #70768a; padding-top: 4px; }
+    headerbar { background-color: #161925; border-bottom: 1px solid #2d3345; box-shadow: none; }
+    .queue-pane { background-color: transparent; border-left: 1px solid #2d3345; padding: 18px 20px; }
+    .dock { background-color: transparent; border-top: 1px solid #2d3345; padding: 10px 20px; }
     .track-list { background: transparent; }
     .track-row { padding: 8px 10px; border-radius: 8px; }
-    .track-row:hover { background-color: alpha(#ffffff, 0.05); }
+    .track-row:hover { background-color: alpha(#00d3a7, 0.06); }
     .row-title { font-weight: 600; font-size: 13px; }
-    .row-artist { font-size: 11px; color: #9aa0aa; }
-    .row-time { font-size: 11px; color: #7d838d; }
+    .row-artist { font-size: 11px; color: #8b91a1; }
+    .row-time { font-size: 11px; color: #70768a; }
     "#;
+    let css = format!(
+        "{css}\n.play-button {{ background-color: {}; color: {}; }}",
+        sirius_audio_theme::ACCENT,
+        sirius_audio_theme::ACCENT_FG
+    );
     let provider = gtk::CssProvider::new();
-    provider.load_from_string(css);
+    provider.load_from_string(&css);
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
             &display,

@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.4" date="2026-12-15">
+      <description><p>Sweet-inspired teal/navy theme.</p></description>
+    </release>
     <release version="0.1.3" date="2026-12-14">
       <description><p>Flat single-surface Rigel window without the artwork/palette overlay.</p></description>
     </release>

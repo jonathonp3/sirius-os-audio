@@ -1,6 +1,6 @@
 [package]
 name = "bellatrix"
-version = "0.1.2"
+version = "0.1.3"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
@@ -14,3 +14,4 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 serde_json = "1"
 sirius-audio-client = { path = "../../crates/client" }
 sirius-audio-protocol = { path = "../../crates/protocol" }
+sirius-audio-theme = { path = "../../crates/theme" }
