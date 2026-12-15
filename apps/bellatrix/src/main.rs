@@ -2094,6 +2094,7 @@ impl Bellatrix {
                     }
                     let current = self.theme_choice.clone();
                     let label = match current.as_str() {
+                        "photocraft" => "PhotoCraft",
                         "ant" => "Ant",
                         "light" => "Light",
                         "dark" => "Dark",
@@ -2105,11 +2106,20 @@ impl Bellatrix {
                         .selected_text(format!("Theme: {label}"))
                         .width(110.0)
                         .show_ui(ui, |ui| {
-                            for choice in ["ant", "light", "dark", "ant-light", "sweet", "custom"] {
+                            for choice in [
+                                "photocraft",
+                                "ant",
+                                "light",
+                                "dark",
+                                "ant-light",
+                                "sweet",
+                                "custom",
+                            ] {
                                 if ui
                                     .selectable_label(
                                         self.theme_choice == choice,
                                         match choice {
+                                            "photocraft" => "PhotoCraft",
                                             "ant" => "Ant",
                                             "light" => "Light",
                                             "dark" => "Dark",

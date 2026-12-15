@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.32" date="2026-12-15">
+      <description><p>Add PhotoCraft Pro Medium theme.</p></description>
+    </release>
     <release version="0.1.31" date="2026-12-15">
       <description><p>Hold seek position during drag and seek grace to stop visual jump-back.</p></description>
     </release>

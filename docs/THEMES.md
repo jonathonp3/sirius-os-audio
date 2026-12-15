@@ -4,6 +4,7 @@ Sirius Audio ships two built-in themes:
 
 - `ant` — slate surfaces and sage accent
 - `sweet` — navy surfaces and teal accent
+- `photocraft` — PhotoCraft Pro (Medium Gray): gray panels, charcoal canvas, blue accent
 
 Both Rigel and Bellatrix read the theme when they start.
 
