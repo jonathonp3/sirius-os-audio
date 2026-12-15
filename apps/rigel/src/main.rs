@@ -303,7 +303,8 @@ fn build_ui(app: &adw::Application) {
     let button_state = state.clone();
     let button_ui = ui.clone();
     library_button.connect_clicked(move |_| {
-        button_state.borrow_mut().show_library = !button_state.borrow().show_library;
+        let show = !button_state.borrow().show_library;
+        button_state.borrow_mut().show_library = show;
         render_list(&button_ui, &button_state);
     });
     let settings_state = state.clone();
@@ -507,8 +508,17 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
     let reset_ui = ui.clone();
     let reset_state = state.clone();
     reset_button.connect_clicked(move |_| {
-        let _: Result<serde_json::Value, _> = reset_client.call("library.reset", &EmptyParams {});
-        refresh(&reset_ui, &reset_state);
+        let result: Result<sirius_audio_protocol::library::CleanupResult, _> =
+            reset_client.call("library.reset", &EmptyParams {});
+        if result.is_ok() {
+            let mut state = reset_state.borrow_mut();
+            state.library.clear();
+            state.queue.clear();
+            state.current = None;
+            state.show_library = true;
+            drop(state);
+            refresh(&reset_ui, &reset_state);
+        }
     });
     content.append(&reset_button);
 
