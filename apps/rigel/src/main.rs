@@ -21,7 +21,7 @@ use sirius_audio_protocol::player::{
 };
 use sirius_audio_protocol::playlist::{
     PlaylistAddParams, PlaylistCreateParams, PlaylistCreateResult, PlaylistGetParams,
-    PlaylistGetResult, PlaylistListResult,
+    PlaylistGetResult, PlaylistListResult, PlaylistSummary,
 };
 use sirius_audio_protocol::queue::{
     QueueAddParams, QueueAddResult, QueueGetResult, QueueSetShuffleParams,
@@ -33,7 +33,10 @@ struct State {
     current: Option<Track>,
     queue: Vec<Track>,
     library: Vec<Track>,
+    playlists: Vec<PlaylistSummary>,
     show_library: bool,
+    show_playlists: bool,
+    playlist_name: Option<String>,
     playing: bool,
     duration_ms: i64,
     art_id: Option<String>,
@@ -90,7 +93,10 @@ fn build_ui(app: &adw::Application) {
         current: None,
         queue: Vec::new(),
         library: Vec::new(),
+        playlists: Vec::new(),
         show_library: false,
+        show_playlists: false,
+        playlist_name: None,
         playing: false,
         duration_ms: 0,
         art_id: None,
@@ -303,8 +309,18 @@ fn build_ui(app: &adw::Application) {
     let button_state = state.clone();
     let button_ui = ui.clone();
     library_button.connect_clicked(move |_| {
-        let show = !button_state.borrow().show_library;
-        button_state.borrow_mut().show_library = show;
+        {
+            let mut state = button_state.borrow_mut();
+            if state.show_library {
+                state.show_library = false;
+                state.show_playlists = true;
+            } else if state.show_playlists {
+                state.show_playlists = false;
+            } else {
+                state.show_library = true;
+                state.show_playlists = false;
+            }
+        }
         render_list(&button_ui, &button_state);
     });
     let settings_state = state.clone();
@@ -624,6 +640,8 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
                         .collect();
                     show_state.borrow_mut().library = tracks;
                     show_state.borrow_mut().show_library = true;
+                    show_state.borrow_mut().show_playlists = false;
+                    show_state.borrow_mut().playlist_name = Some(playlist.name);
                     render_list(&show_ui, &show_state);
                 }
             });
@@ -793,6 +811,13 @@ fn refresh(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     if let Ok(player) = player {
         apply_player_state(ui, state, player);
     }
+    if let Ok(playlists) = state
+        .borrow()
+        .client
+        .call::<PlaylistListResult>("playlist.list", &EmptyParams {})
+    {
+        state.borrow_mut().playlists = playlists.playlists;
+    }
     if let Ok(queue) = result {
         let tracks: Vec<Track> = queue.items.into_iter().map(|item| item.track).collect();
         state.borrow_mut().queue = tracks.clone();
@@ -895,16 +920,66 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     while let Some(child) = ui.queue_list.first_child() {
         ui.queue_list.remove(&child);
     }
-    let (tracks, library_mode) = {
+    let (tracks, title, is_playlist_list) = {
         let state = state.borrow();
-        if state.show_library || state.queue.is_empty() {
-            (state.library.clone(), true)
+        if state.show_playlists {
+            (Vec::new(), "Playlists".to_string(), true)
+        } else if state.show_library || state.queue.is_empty() {
+            (
+                state.library.clone(),
+                state
+                    .playlist_name
+                    .clone()
+                    .unwrap_or_else(|| "Library".into()),
+                false,
+            )
         } else {
-            (state.queue.clone(), false)
+            (state.queue.clone(), "Up next".to_string(), false)
         }
     };
-    ui.list_header
-        .set_text(if library_mode { "Library" } else { "Up next" });
+    ui.list_header.set_text(&title);
+    if is_playlist_list {
+        let playlists = state.borrow().playlists.clone();
+        ui.queue_count
+            .set_text(&format!("{} playlists", playlists.len()));
+        for playlist in playlists {
+            let row = gtk::ListBoxRow::new();
+            row.add_css_class("track-row");
+            let label = gtk::Label::new(Some(&format!(
+                "{} ({} tracks)",
+                playlist.name, playlist.count
+            )));
+            label.set_xalign(0.0);
+            label.add_css_class("row-title");
+            row.set_child(Some(&label));
+            let s = state.clone();
+            let u = ui.clone();
+            let click = gtk::GestureClick::new();
+            click.connect_released(move |_, _, _, _| {
+                let client = s.borrow().client.clone();
+                if let Ok(playlist) = client.call::<PlaylistGetResult>(
+                    "playlist.get",
+                    &PlaylistGetParams { id: playlist.id },
+                ) {
+                    let tracks: Vec<Track> = playlist
+                        .entries
+                        .into_iter()
+                        .map(|entry| entry.track)
+                        .collect();
+                    let mut state = s.borrow_mut();
+                    state.library = tracks;
+                    state.show_library = true;
+                    state.show_playlists = false;
+                    state.playlist_name = Some(playlist.name);
+                    drop(state);
+                    render_list(&u, &s);
+                }
+            });
+            row.add_controller(click);
+            ui.queue_list.append(&row);
+        }
+        return;
+    }
     ui.queue_count.set_text(&format!("{} tracks", tracks.len()));
     for track in tracks {
         let row = gtk::ListBoxRow::new();

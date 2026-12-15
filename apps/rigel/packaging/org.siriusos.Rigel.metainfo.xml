@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.22" date="2026-12-15">
+      <description><p>Playlist list and playlist track view in the player.</p></description>
+    </release>
     <release version="0.1.21" date="2026-12-15">
       <description><p>Explicit click-to-play gesture on every track row.</p></description>
     </release>
