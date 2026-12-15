@@ -1,4 +1,5 @@
 use gtk4 as gtk;
+use gtk4::gdk;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -10,13 +11,18 @@ mod mpris;
 use libadwaita::prelude::*;
 
 use sirius_audio_client::Client;
-use sirius_audio_protocol::library::{ArtParams, ArtResult};
+use sirius_audio_protocol::library::{
+    AddRootParams, ArtParams, ArtResult, LibraryRootsResult, RemoveRootParams,
+};
 use sirius_audio_protocol::methods::{SearchParams, SearchResult, Track};
 use sirius_audio_protocol::player::{
     PlayerPlayParams, PlayerPlayResult, PlayerStateParams, PlayerStateResult, PlayerToggleResult,
     PlayerVolumeParams, PlayerVolumeResult,
 };
-use sirius_audio_protocol::queue::{QueueAddParams, QueueAddResult, QueueGetResult};
+use sirius_audio_protocol::playlist::{PlaylistCreateParams, PlaylistCreateResult};
+use sirius_audio_protocol::queue::{
+    QueueAddParams, QueueAddResult, QueueGetResult, QueueSetShuffleParams,
+};
 use sirius_audio_protocol::{EmptyParams, Event};
 
 struct State {
@@ -24,6 +30,7 @@ struct State {
     current: Option<Track>,
     queue: Vec<Track>,
     library: Vec<Track>,
+    show_library: bool,
     playing: bool,
     duration_ms: i64,
     art_id: Option<String>,
@@ -80,6 +87,7 @@ fn build_ui(app: &adw::Application) {
         current: None,
         queue: Vec::new(),
         library: Vec::new(),
+        show_library: false,
         playing: false,
         duration_ms: 0,
         art_id: None,
@@ -90,7 +98,20 @@ fn build_ui(app: &adw::Application) {
         .title("Rigel")
         .default_width(1080)
         .default_height(760)
+        .resizable(true)
         .build();
+    let escape = gtk::EventControllerKey::new();
+    let escape_window = window.clone();
+    escape.connect_key_pressed(move |_, key, _, _| {
+        if key == gdk::Key::Escape {
+            escape_window.unmaximize();
+            escape_window.set_fullscreened(false);
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    window.add_controller(escape);
     let close_client = client.clone();
     window.connect_close_request(move |_| {
         if sirius_audio_tray::owned_daemon() {
@@ -200,6 +221,10 @@ fn build_ui(app: &adw::Application) {
     queue_header.append(&list_header);
     queue_header.append(&queue_count);
     queue_header.set_hexpand(true);
+    let search_entry = gtk::SearchEntry::new();
+    search_entry.set_placeholder_text(Some("Search library"));
+    search_entry.set_width_chars(14);
+    queue_header.append(&search_entry);
 
     let queue_list = gtk::ListBox::new();
     queue_list.set_selection_mode(gtk::SelectionMode::None);
@@ -236,6 +261,12 @@ fn build_ui(app: &adw::Application) {
     let header = adw::HeaderBar::new();
     let title_widget = adw::WindowTitle::new("Rigel", "Sirius Audio");
     header.set_title_widget(Some(&title_widget));
+    let library_button = gtk::Button::from_icon_name("view-list-symbolic");
+    library_button.set_tooltip_text(Some("Library"));
+    let settings_button = gtk::Button::from_icon_name("emblem-system-symbolic");
+    settings_button.set_tooltip_text(Some("Settings"));
+    header.pack_start(&library_button);
+    header.pack_end(&settings_button);
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&root));
@@ -268,6 +299,36 @@ fn build_ui(app: &adw::Application) {
     wire_controls(&ui, &state);
     wire_events(&ui, &state, window.clone());
     refresh(&ui, &state);
+
+    let button_state = state.clone();
+    let button_ui = ui.clone();
+    library_button.connect_clicked(move |_| {
+        button_state.borrow_mut().show_library = !button_state.borrow().show_library;
+        render_list(&button_ui, &button_state);
+    });
+    let settings_state = state.clone();
+    let settings_window = window.clone();
+    let settings_ui = ui.clone();
+    settings_button
+        .connect_clicked(move |_| open_settings(&settings_window, &settings_state, &settings_ui));
+    let search_state = state.clone();
+    let search_ui = ui.clone();
+    search_entry.connect_search_changed(move |entry| {
+        let query = entry.text().to_string();
+        let client = search_state.borrow().client.clone();
+        if let Ok(result) = client.call::<SearchResult>(
+            "library.search",
+            &SearchParams {
+                query,
+                limit: Some(500),
+                offset: Some(0),
+            },
+        ) {
+            search_state.borrow_mut().library = result.tracks;
+            search_state.borrow_mut().show_library = true;
+            render_list(&search_ui, &search_state);
+        }
+    });
     window.present();
 }
 
@@ -320,6 +381,186 @@ fn install_css() {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
     }
+}
+
+fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui: &Rc<Ui>) {
+    let window = gtk::Window::builder()
+        .title("Rigel settings")
+        .transient_for(parent)
+        .default_width(560)
+        .default_height(620)
+        .build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    content.set_margin_top(18);
+    content.set_margin_bottom(18);
+    content.set_margin_start(18);
+    content.set_margin_end(18);
+
+    let status = gtk::Label::new(Some(""));
+    status.set_xalign(0.0);
+    status.add_css_class("dim");
+
+    let roots_title = gtk::Label::new(Some("Music folders"));
+    roots_title.set_xalign(0.0);
+    roots_title.add_css_class("section-title");
+    content.append(&roots_title);
+
+    let roots_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    if let Ok(result) = state
+        .borrow()
+        .client
+        .call::<LibraryRootsResult>("library.roots", &EmptyParams {})
+    {
+        for root in result.roots {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let path = gtk::Label::new(Some(&root.path));
+            path.set_xalign(0.0);
+            path.set_hexpand(true);
+            row.append(&path);
+            let rescan = gtk::Button::with_label("Rescan");
+            let rescan_path = root.path.clone();
+            let rescan_client = state.borrow().client.clone();
+            let rescan_status = status.clone();
+            rescan.connect_clicked(move |_| {
+                let _: Result<serde_json::Value, _> = rescan_client.call(
+                    "library.scan",
+                    &sirius_audio_protocol::methods::ScanParams {
+                        path: Some(rescan_path.clone()),
+                        full: None,
+                    },
+                );
+                rescan_status.set_text("Scan started");
+            });
+            row.append(&rescan);
+            let remove = gtk::Button::with_label("Remove");
+            remove.add_css_class("destructive-action");
+            let remove_path = root.path.clone();
+            let remove_client = state.borrow().client.clone();
+            let remove_status = status.clone();
+            let remove_ui = ui.clone();
+            let remove_state = state.clone();
+            remove.connect_clicked(move |_| {
+                let _: Result<serde_json::Value, _> = remove_client.call(
+                    "library.remove_root",
+                    &RemoveRootParams {
+                        path: remove_path.clone(),
+                        purge: Some(true),
+                    },
+                );
+                remove_status.set_text("Removed folder and its tracks");
+                refresh(&remove_ui, &remove_state);
+            });
+            row.append(&remove);
+            roots_box.append(&row);
+        }
+    }
+    content.append(&roots_box);
+
+    let add_button = gtk::Button::with_label("Add music folder");
+    let add_client = state.borrow().client.clone();
+    let add_status = status.clone();
+    add_button.connect_clicked(move |_| {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Add music folder")
+            .pick_folder()
+        else {
+            return;
+        };
+        let path = path.to_string_lossy().to_string();
+        let _: Result<serde_json::Value, _> =
+            add_client.call("library.add_root", &AddRootParams { path: path.clone() });
+        let _: Result<serde_json::Value, _> = add_client.call(
+            "library.scan",
+            &sirius_audio_protocol::methods::ScanParams {
+                path: Some(path),
+                full: None,
+            },
+        );
+        add_status.set_text("Scan started");
+    });
+    content.append(&add_button);
+    let missing_button = gtk::Button::with_label("Remove missing tracks");
+    let missing_client = state.borrow().client.clone();
+    let missing_status = status.clone();
+    missing_button.connect_clicked(move |_| {
+        if let Ok(result) = missing_client.call::<sirius_audio_protocol::library::CleanupResult>(
+            "library.remove_missing",
+            &EmptyParams {},
+        ) {
+            missing_status.set_text(&format!("Removed {} missing track(s)", result.removed));
+        }
+    });
+    content.append(&missing_button);
+
+    let theme_title = gtk::Label::new(Some("Theme (restart to apply)"));
+    theme_title.set_xalign(0.0);
+    theme_title.add_css_class("section-title");
+    content.append(&theme_title);
+    let theme_names = ["Ant", "Ant Light", "Sweet", "Custom"];
+    let theme_drop = gtk::DropDown::from_strings(&theme_names);
+    theme_drop.connect_selected_notify(|drop| {
+        let spec = match drop.selected() {
+            0 => "ant",
+            1 => "ant-light",
+            2 => "sweet",
+            _ => "custom",
+        };
+        if spec != "custom" {
+            let _ = sirius_audio_theme::save_builtin(spec);
+        }
+        let _ = sirius_audio_theme::set_theme(spec);
+    });
+    content.append(&theme_drop);
+
+    let shuffle_check = gtk::CheckButton::with_label("Shuffle playback order");
+    if let Ok(queue) = state
+        .borrow()
+        .client
+        .call::<QueueGetResult>("queue.get", &EmptyParams {})
+    {
+        shuffle_check.set_active(queue.shuffle);
+    }
+    let shuffle_client = state.borrow().client.clone();
+    shuffle_check.connect_toggled(move |check| {
+        let _: Result<serde_json::Value, _> = shuffle_client.call(
+            "queue.set_shuffle",
+            &QueueSetShuffleParams {
+                enabled: check.is_active(),
+            },
+        );
+    });
+    content.append(&shuffle_check);
+
+    let playlist_title = gtk::Label::new(Some("New playlist"));
+    playlist_title.set_xalign(0.0);
+    playlist_title.add_css_class("section-title");
+    content.append(&playlist_title);
+    let playlist_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let playlist_entry = gtk::Entry::new();
+    playlist_entry.set_placeholder_text(Some("Playlist name"));
+    playlist_entry.set_hexpand(true);
+    playlist_box.append(&playlist_entry);
+    let playlist_button = gtk::Button::with_label("Create playlist");
+    let playlist_client = state.borrow().client.clone();
+    let playlist_status = status.clone();
+    playlist_button.connect_clicked(move |_| {
+        let name = playlist_entry.text().to_string();
+        if name.trim().is_empty() {
+            playlist_status.set_text("Enter a playlist name");
+            return;
+        }
+        if let Ok(created) = playlist_client
+            .call::<PlaylistCreateResult>("playlist.create", &PlaylistCreateParams { name })
+        {
+            playlist_status.set_text(&format!("Created {}", created.name));
+            playlist_entry.set_text("");
+        }
+    });
+    playlist_box.append(&playlist_button);
+    content.append(&playlist_box);
+    content.append(&status);
+    window.set_child(Some(&content));
+    window.present();
 }
 
 fn show_error(message: &str) {
@@ -448,7 +689,7 @@ fn refresh(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         "library.search",
         &SearchParams {
             query: String::new(),
-            limit: Some(80),
+            limit: Some(500),
             offset: Some(0),
         },
     );
@@ -540,7 +781,7 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     }
     let (tracks, library_mode) = {
         let state = state.borrow();
-        if state.queue.is_empty() {
+        if state.show_library || state.queue.is_empty() {
             (state.library.clone(), true)
         } else {
             (state.queue.clone(), false)

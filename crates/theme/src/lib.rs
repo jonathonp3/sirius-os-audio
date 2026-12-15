@@ -111,6 +111,13 @@ pub fn ant() -> Palette {
     )
 }
 
+pub fn ant_light() -> Palette {
+    palette(
+        "#eeeeee", "#f8f8f8", "#e7e7ea", "#cccccc", "#31363d", "#4a505a", "#6b7280", "#8b919c",
+        "#e83e59", "#ff8a9a", "#ffffff", "#f7d7dd", "#9b59b6", "#13b1d5", "#d81b46",
+    )
+}
+
 pub fn sweet() -> Palette {
     palette(
         "#161925", "#1b1e2b", "#1f2333", "#2d3345", "#c3c7d1", "#aab0bd", "#8b91a1", "#70768a",
