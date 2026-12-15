@@ -3,6 +3,7 @@
 use mpris_server::{Metadata, PlaybackStatus, Player, Time};
 use serde_json::json;
 use sirius_audio_client::Client;
+use sirius_audio_protocol::library::{ArtParams, ArtResult};
 use sirius_audio_protocol::player::{PlayerStateParams, PlayerStateResult};
 use sirius_audio_protocol::EmptyParams;
 
@@ -135,6 +136,19 @@ pub fn spawn(client: Client) {
                     let _ = update_player.set_playback_status(status).await;
                     if state.track.as_ref().map(|track| track.id) != last_track {
                         last_track = state.track.as_ref().map(|track| track.id);
+                        let art = state.track.as_ref().and_then(|track| {
+                            update_client
+                                .call::<ArtResult>(
+                                    "library.art",
+                                    &ArtParams {
+                                        track_id: Some(track.id),
+                                        album_id: None,
+                                        size: None,
+                                    },
+                                )
+                                .ok()
+                                .and_then(|art| art.path)
+                        });
                         let metadata = state.track.as_ref().map(|track| {
                             let mut builder = Metadata::builder()
                                 .title(track.title.clone().unwrap_or_else(|| "Untitled".into()))
@@ -147,6 +161,9 @@ pub fn spawn(client: Client) {
                             }
                             if let Some(track_no) = track.track_no {
                                 builder = builder.track_number(track_no as i32);
+                            }
+                            if let Some(path) = &art {
+                                builder = builder.art_url(format!("file://{path}"));
                             }
                             builder.build()
                         });

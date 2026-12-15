@@ -208,6 +208,14 @@ fn build_ui(app: &adw::Application) {
     toolbar.set_content(Some(&root));
     window.set_content(Some(&toolbar));
 
+    let responsive_queue = right.clone();
+    let responsive_window = window.clone();
+    glib::timeout_add_local(Duration::from_millis(200), move || {
+        let compact = responsive_window.width() > 0 && responsive_window.width() < 840;
+        responsive_queue.set_visible(!compact);
+        ControlFlow::Continue
+    });
+
     let ui = Rc::new(Ui {
         art,
         title: title.clone(),
@@ -232,27 +240,27 @@ fn build_ui(app: &adw::Application) {
 
 fn install_css() {
     let css = r#"
-    window { background-color: #161925; color: #c3c7d1; }
+    window { background-color: #1e282c; color: #c3c7d1; }
     .now-panel { padding: 18px 24px; }
-    .album-art { border-radius: 12px; background-color: #1f2333; }
+    .album-art { border-radius: 12px; background-color: #273338; }
     .track-title { font-size: 22px; font-weight: 800; }
-    .track-artist { font-size: 14px; color: #aab0bd; }
-    .track-album { font-size: 12px; color: #8b91a1; }
-    .time { font-size: 11px; color: #8b91a1; font-feature-settings: "tnum"; }
+    .track-artist { font-size: 14px; color: #aeb5bd; }
+    .track-album { font-size: 12px; color: #8b99a0; }
+    .time { font-size: 11px; color: #8b99a0; font-feature-settings: "tnum"; }
     .transport { background: transparent; border: none; box-shadow: none; min-width: 42px; min-height: 42px; }
-    .play-button { min-width: 56px; min-height: 56px; border-radius: 28px; background-color: #00d3a7; color: #06231d; }
-    .section-title { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #8b91a1; }
-    .dim { font-size: 11px; color: #70768a; }
-    .status { font-size: 11px; color: #70768a; padding-top: 4px; }
-    headerbar { background-color: #161925; border-bottom: 1px solid #2d3345; box-shadow: none; }
-    .queue-pane { background-color: transparent; border-left: 1px solid #2d3345; padding: 18px 20px; }
-    .dock { background-color: transparent; border-top: 1px solid #2d3345; padding: 10px 20px; }
+    .play-button { min-width: 56px; min-height: 56px; border-radius: 28px; background-color: #76a7a7; color: #0f1e20; }
+    .section-title { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #8b99a0; }
+    .dim { font-size: 11px; color: #6f7d84; }
+    .status { font-size: 11px; color: #6f7d84; padding-top: 4px; }
+    headerbar { background-color: #1e282c; border-bottom: 1px solid #344248; box-shadow: none; }
+    .queue-pane { background-color: transparent; border-left: 1px solid #344248; padding: 18px 20px; }
+    .dock { background-color: transparent; border-top: 1px solid #344248; padding: 10px 20px; }
     .track-list { background: transparent; }
     .track-row { padding: 8px 10px; border-radius: 8px; }
-    .track-row:hover { background-color: alpha(#00d3a7, 0.06); }
+    .track-row:hover { background-color: alpha(#76a7a7, 0.06); }
     .row-title { font-weight: 600; font-size: 13px; }
-    .row-artist { font-size: 11px; color: #8b91a1; }
-    .row-time { font-size: 11px; color: #70768a; }
+    .row-artist { font-size: 11px; color: #8b99a0; }
+    .row-time { font-size: 11px; color: #6f7d84; }
     "#;
     let css = format!(
         "{css}\n.play-button {{ background-color: {}; color: {}; }}",
