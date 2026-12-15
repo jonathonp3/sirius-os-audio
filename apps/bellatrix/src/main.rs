@@ -1,4 +1,6 @@
 use std::collections::HashSet;
+use std::io::Write;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -119,6 +121,7 @@ struct Bellatrix {
     tray_receiver: Option<Receiver<sirius_audio_tray::Action>>,
     zoom: f32,
     theme_choice: String,
+    confirm_reset: bool,
 }
 
 impl Bellatrix {
@@ -172,15 +175,17 @@ impl Bellatrix {
             tray_receiver: None,
             zoom: 1.0,
             theme_choice: sirius_audio_theme::current_name(),
+            confirm_reset: false,
         };
         let (tray_sender, tray_receiver) = std::sync::mpsc::channel();
         app.tray_available = sirius_audio_tray::spawn(
             "sirius-audio-bellatrix",
             "Bellatrix",
             "org.siriusos.Bellatrix",
-            tray_sender,
+            tray_sender.clone(),
         );
         app.tray_receiver = Some(tray_receiver);
+        acquire_instance(tray_sender);
         app.configure_style(&cc.egui_ctx);
         match Client::connect_default() {
             Ok(client) => {
@@ -647,6 +652,9 @@ impl Bellatrix {
                     if ui.button("Find duplicates").clicked() {
                         find_duplicates = true;
                     }
+                    if ui.button("Reset library").clicked() {
+                        self.confirm_reset = true;
+                    }
                 });
             });
         self.settings_open = open;
@@ -666,7 +674,7 @@ impl Bellatrix {
                     "library.remove_root",
                     &RemoveRootParams {
                         path,
-                        purge: Some(false),
+                        purge: Some(true),
                     },
                 );
             }
@@ -695,6 +703,62 @@ impl Bellatrix {
                     Err(error) => self.status = format!("Duplicate scan failed: {error}"),
                 }
             }
+        }
+    }
+
+    fn reset_window(&mut self, ctx: &egui::Context) {
+        if !self.confirm_reset {
+            return;
+        }
+        let mut open = true;
+        let mut reset = false;
+        egui::Window::new("Reset library")
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new(
+                        "Remove all library roots, tracks, queue entries and playlist entries?",
+                    )
+                    .size(13.0),
+                );
+                ui.label(
+                    RichText::new("Audio files on disk are not deleted.")
+                        .size(11.0)
+                        .color(rgb(theme::current().muted_rgb())),
+                );
+                ui.horizontal(|ui| {
+                    if ui.button("Reset library").clicked() {
+                        reset = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.confirm_reset = false;
+                    }
+                });
+            });
+        if !open {
+            self.confirm_reset = false;
+            return;
+        }
+        if reset {
+            if let Some(client) = self.client.as_ref() {
+                let result: Result<CleanupResult, _> =
+                    client.call("library.reset", &EmptyParams {});
+                if let Ok(result) = result {
+                    self.status = format!("Removed {} track(s) from library", result.removed);
+                }
+            }
+            self.selected.clear();
+            self.selected_playlist = None;
+            self.playlist_target = None;
+            self.playlist_entries.clear();
+            self.playlists.clear();
+            self.roots.clear();
+            self.duplicates = None;
+            self.library_dirty = true;
+            self.refresh();
+            self.load_settings();
+            self.confirm_reset = false;
         }
     }
 
@@ -1938,9 +2002,13 @@ impl Bellatrix {
 
 impl eframe::App for Bellatrix {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if self.tray_available && ctx.input(|input| input.viewport().close_requested()) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        if ctx.input(|input| input.viewport().close_requested())
+            && sirius_audio_tray::owned_daemon()
+        {
+            if let Some(client) = self.client.as_ref() {
+                let _: Result<serde_json::Value, _> =
+                    client.call_value("system.shutdown", serde_json::json!({}));
+            }
         }
         let mut actions = Vec::new();
         if let Some(receiver) = &self.tray_receiver {
@@ -1953,6 +2021,9 @@ impl eframe::App for Bellatrix {
                 sirius_audio_tray::Action::Show => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                }
+                sirius_audio_tray::Action::Hide => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
                 }
                 sirius_audio_tray::Action::Quit => {
                     if sirius_audio_tray::owned_daemon() {
@@ -1973,6 +2044,7 @@ impl eframe::App for Bellatrix {
         self.settings_window(ctx);
         self.playlist_windows(ctx);
         self.duplicates_window(ctx);
+        self.reset_window(ctx);
         if let Some(error) = &self.error {
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.centered_and_justified(|ui| ui.label(RichText::new(error).size(16.0)));
@@ -2033,9 +2105,29 @@ impl eframe::App for Bellatrix {
             .show(ctx, |ui| self.left_panel(ui));
         egui::SidePanel::right("now-playing")
             .resizable(true)
-            .default_width(320.0)
+            .default_width(360.0)
             .show(ctx, |ui| self.right_panel(ui));
         egui::CentralPanel::default().show(ctx, |ui| self.center_panel(ui));
+    }
+}
+
+fn acquire_instance(sender: std::sync::mpsc::Sender<sirius_audio_tray::Action>) {
+    let path = if let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR") {
+        PathBuf::from(runtime).join("bellatrix.instance")
+    } else {
+        std::env::temp_dir().join("bellatrix.instance")
+    };
+    if let Ok(mut stream) = UnixStream::connect(&path) {
+        let _ = stream.write_all(b"show");
+        std::process::exit(0);
+    }
+    let _ = std::fs::remove_file(&path);
+    if let Ok(listener) = UnixListener::bind(&path) {
+        std::thread::spawn(move || {
+            for _ in listener.incoming() {
+                let _ = sender.send(sirius_audio_tray::Action::Show);
+            }
+        });
     }
 }
 

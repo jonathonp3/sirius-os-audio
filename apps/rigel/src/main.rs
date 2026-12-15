@@ -104,6 +104,7 @@ fn build_ui(app: &adw::Application) {
         while let Ok(action) = tray_receiver.try_recv() {
             match action {
                 sirius_audio_tray::Action::Show => tray_window.present(),
+                sirius_audio_tray::Action::Hide => tray_window.set_visible(false),
                 sirius_audio_tray::Action::Quit => {
                     if sirius_audio_tray::owned_daemon() {
                         let _: Result<serde_json::Value, _> =

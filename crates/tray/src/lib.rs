@@ -9,13 +9,13 @@ use ksni::{Icon, Tray};
 #[derive(Debug, Clone, Copy)]
 pub enum Action {
     Show,
+    Hide,
     Quit,
 }
 
 struct AppTray {
     id: String,
     title: String,
-    icon: String,
     sender: Sender<Action>,
 }
 
@@ -24,7 +24,7 @@ impl Tray for AppTray {
         self.id.clone()
     }
     fn icon_name(&self) -> String {
-        self.icon.clone()
+        "audio-x-generic".into()
     }
     fn title(&self) -> String {
         self.title.clone()
@@ -77,6 +77,7 @@ impl Tray for AppTray {
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         let show = self.sender.clone();
+        let hide = self.sender.clone();
         let quit = self.sender.clone();
         let title = self.title.clone();
         vec![
@@ -85,6 +86,15 @@ impl Tray for AppTray {
                 icon_name: "window-new".into(),
                 activate: Box::new(move |_| {
                     let _ = show.send(Action::Show);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: format!("Hide {title} to tray"),
+                icon_name: "window-minimize".into(),
+                activate: Box::new(move |_| {
+                    let _ = hide.send(Action::Hide);
                 }),
                 ..Default::default()
             }
@@ -102,11 +112,10 @@ impl Tray for AppTray {
     }
 }
 
-pub fn spawn(id: &str, title: &str, icon: &str, sender: Sender<Action>) -> bool {
+pub fn spawn(id: &str, title: &str, _icon: &str, sender: Sender<Action>) -> bool {
     let tray = AppTray {
         id: id.into(),
         title: title.into(),
-        icon: icon.into(),
         sender,
     };
     match tray.spawn() {

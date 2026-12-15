@@ -55,6 +55,7 @@ struct Server {
     started: Instant,
     stop: Arc<AtomicBool>,
     art_dir: PathBuf,
+    db: PathBuf,
 }
 
 pub fn is_running(socket: &Path) -> bool {
@@ -84,6 +85,7 @@ pub fn serve(db: &Path, socket: &Path) -> Result<()> {
         started: Instant::now(),
         stop: Arc::new(AtomicBool::new(false)),
         art_dir: db.parent().unwrap_or_else(|| Path::new(".")).join("art"),
+        db: db.to_path_buf(),
     });
     while !server.stop.load(Ordering::SeqCst) {
         match listener.accept() {
@@ -327,6 +329,55 @@ fn art_palette(path: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
+fn dispatch_scan(
+    server: &Server,
+    params: &Value,
+    writer: &Arc<Mutex<UnixStream>>,
+) -> std::result::Result<Value, RpcError> {
+    let params: ScanParams = decode(params)?;
+    let path = params
+        .path
+        .ok_or_else(|| RpcError::new(INVALID_PARAMS, "path is required"))?;
+    let writer = writer.clone();
+    let db = server.db.clone();
+    let art_dir = server.art_dir.clone();
+    std::thread::spawn(move || {
+        let Ok(conn) = crate::db::open_and_migrate(&db) else {
+            let _ = send_value(
+                &writer,
+                &json!({
+                    "jsonrpc": "2.0", "method": "scan",
+                    "params": {"state": "failed", "scan_id": 0, "files_seen": 0, "tracks_added": 0, "errors": 1}
+                }),
+            );
+            return;
+        };
+        let _ = crate::library::scan_with_progress(
+            &conn,
+            Path::new(&path),
+            params.full.unwrap_or(false),
+            Some(&art_dir),
+            |report| {
+                let _ = send_value(
+                    &writer,
+                    &json!({
+                        "jsonrpc": "2.0", "method": "scan",
+                        "params": {
+                            "state": report.state,
+                            "scan_id": report.scan_id,
+                            "files_seen": report.files_seen,
+                            "tracks_added": report.tracks_added,
+                            "errors": report.errors
+                        }
+                    }),
+                );
+            },
+        );
+    });
+    serde_json::to_value(ScanResult { scan_id: 0 })
+        .map_err(|error| RpcError::new(INTERNAL_ERROR, error.to_string()))
+}
+
 fn dispatch(
     server: &Server,
     method: &str,
@@ -335,6 +386,9 @@ fn dispatch(
     subscription: &Arc<Mutex<Option<usize>>>,
     writer: &Arc<Mutex<UnixStream>>,
 ) -> std::result::Result<Value, RpcError> {
+    if method == "library.scan" {
+        return dispatch_scan(server, params, writer);
+    }
     let conn = server
         .conn
         .lock()
@@ -471,6 +525,10 @@ fn dispatch(
                 }
             }
             serde_json::to_value(result)
+        }
+        "library.reset" => {
+            let removed = library::reset_library(&conn).map_err(internal)?;
+            serde_json::to_value(CleanupResult { removed })
         }
         "library.remove_missing" => {
             let _: CleanupParams = decode(params)?;

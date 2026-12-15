@@ -557,6 +557,19 @@ fn upsert_track(conn: &Connection, path: &Path, meta: &TrackMeta) -> Result<bool
     Ok(!exists)
 }
 
+pub fn reset_library(conn: &Connection) -> Result<i64> {
+    let tx = conn.unchecked_transaction()?;
+    let removed: i64 = tx.query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))?;
+    tx.execute("DELETE FROM queue_items", [])?;
+    tx.execute("DELETE FROM playlist_entries", [])?;
+    tx.execute("DELETE FROM tag_edits", [])?;
+    tx.execute("DELETE FROM tracks", [])?;
+    tx.execute("DELETE FROM library_roots", [])?;
+    tx.execute("UPDATE queue_state SET current_entry_id = NULL", [])?;
+    tx.commit()?;
+    Ok(removed)
+}
+
 pub fn remove_missing(conn: &Connection) -> Result<i64> {
     let ids: Vec<i64> = {
         let mut statement = conn.prepare("SELECT id FROM tracks WHERE missing = 1")?;
