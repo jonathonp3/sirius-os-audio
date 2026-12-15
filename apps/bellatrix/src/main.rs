@@ -75,6 +75,7 @@ struct Bellatrix {
     view: View,
     search: String,
     tracks: Vec<Track>,
+    library_total: i64,
     queue: Vec<QueueItem>,
     current: Option<Track>,
     playing: bool,
@@ -122,6 +123,7 @@ impl Bellatrix {
             view: View::Library,
             search: String::new(),
             tracks: Vec::new(),
+            library_total: 0,
             queue: Vec::new(),
             current: None,
             playing: false,
@@ -216,16 +218,30 @@ impl Bellatrix {
         if let Ok(player) = player {
             self.apply_player(player);
         }
-        let search: Result<SearchResult, _> = client.call(
-            "library.search",
-            &SearchParams {
-                query: self.search.clone(),
-                limit: Some(200),
-                offset: Some(0),
-            },
-        );
-        if let Ok(search) = search {
-            self.tracks = search.tracks;
+        let mut tracks = Vec::new();
+        let mut total = 0;
+        let mut offset = 0;
+        loop {
+            let search: Result<SearchResult, _> = client.call(
+                "library.search",
+                &SearchParams {
+                    query: self.search.clone(),
+                    limit: Some(500),
+                    offset: Some(offset),
+                },
+            );
+            let Ok(search) = search else { break };
+            total = search.total;
+            tracks.extend(search.tracks);
+            offset += 500;
+            if offset >= total || tracks.len() as i64 >= total {
+                break;
+            }
+        }
+        self.tracks = tracks;
+        self.library_total = total;
+        if let Ok(result) = client.call::<LibraryRootsResult>("library.roots", &EmptyParams {}) {
+            self.roots = result.roots;
         }
         if let Ok(playlists) = client.call::<PlaylistListResult>("playlist.list", &EmptyParams {}) {
             self.playlists = playlists.playlists;
@@ -931,9 +947,13 @@ impl Bellatrix {
         ui.add_space(10.0);
         ui.label(RichText::new("Bellatrix").size(20.0).strong());
         ui.label(
-            RichText::new("Sirius Audio library")
-                .size(11.0)
-                .color(rgb(theme::current().muted_rgb())),
+            RichText::new(format!(
+                "{} tracks · {} folders",
+                self.library_total,
+                self.roots.len()
+            ))
+            .size(11.0)
+            .color(rgb(theme::current().muted_rgb())),
         );
         ui.add_space(18.0);
         if ui
@@ -1025,7 +1045,10 @@ impl Bellatrix {
             return;
         }
         let (title, subtitle) = if self.view == View::Library {
-            ("Library", format!("{} tracks", self.tracks.len()))
+            (
+                "Library",
+                format!("{} of {} tracks", self.tracks.len(), self.library_total),
+            )
         } else {
             ("Queue", format!("{} tracks", self.queue.len()))
         };
@@ -1606,135 +1629,142 @@ impl Bellatrix {
 
     fn right_panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(10.0);
-        let art_size = 280.0;
-        ui.vertical_centered(|ui| {
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(art_size), egui::Sense::hover());
-            let fallback = self
-                .palette
-                .first()
-                .copied()
-                .unwrap_or(rgb(theme::current().panel_rgb()));
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(12), fallback);
-            if let Some(texture) = &self.art {
-                ui.put(
-                    rect,
-                    egui::Image::new(texture).fit_to_exact_size(Vec2::splat(art_size)),
-                );
-            }
-        });
-        ui.add_space(14.0);
-        ui.vertical_centered(|ui| {
-            if let Some(track) = &self.current {
-                ui.label(
-                    RichText::new(track.title.as_deref().unwrap_or("Untitled"))
-                        .size(20.0)
-                        .strong(),
-                );
-                ui.label(
-                    RichText::new(track.artist.as_deref().unwrap_or("Unknown artist"))
-                        .size(13.0)
-                        .color(Color32::from_rgb(170, 176, 188)),
-                );
-                ui.label(
-                    RichText::new(track.album.as_deref().unwrap_or("Unknown album"))
-                        .size(11.0)
-                        .color(rgb(theme::current().muted_rgb())),
-                );
-            } else {
-                ui.label(RichText::new("Nothing playing").size(18.0).strong());
-                ui.label(
-                    RichText::new("Choose a track from the library")
-                        .size(12.0)
-                        .color(Color32::from_rgb(140, 146, 156)),
-                );
-            }
-        });
-        ui.add_space(10.0);
-        let progress = if self.duration_ms > 0 {
-            self.position_ms as f32 / self.duration_ms as f32
-        } else {
-            0.0
-        };
-        ui.add(
-            egui::ProgressBar::new(progress)
-                .show_percentage()
-                .desired_height(5.0),
-        );
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format_time(self.position_ms))
-                    .size(10.0)
-                    .color(rgb(theme::current().muted_rgb())),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(format_time(self.duration_ms))
-                        .size(10.0)
-                        .color(rgb(theme::current().muted_rgb())),
-                );
-            });
-        });
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            let total = 154.0;
-            ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
-            if ui
-                .add(egui::Button::new("⏮").min_size(Vec2::new(42.0, 42.0)))
-                .clicked()
-            {
-                self.transport("player.previous");
-            }
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new(if self.playing { "⏸" } else { "▶" }).size(22.0),
-                    )
-                    .min_size(Vec2::new(54.0, 54.0)),
-                )
-                .clicked()
-            {
-                self.transport(if self.playing {
-                    "player.pause"
-                } else {
-                    "player.play"
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let art_size = 280.0;
+                ui.vertical_centered(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(Vec2::splat(art_size), egui::Sense::hover());
+                    let fallback = self
+                        .palette
+                        .first()
+                        .copied()
+                        .unwrap_or(rgb(theme::current().panel_rgb()));
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::same(12), fallback);
+                    if let Some(texture) = &self.art {
+                        ui.put(
+                            rect,
+                            egui::Image::new(texture).fit_to_exact_size(Vec2::splat(art_size)),
+                        );
+                    }
                 });
-            }
-            if ui
-                .add(egui::Button::new("⏭").min_size(Vec2::new(42.0, 42.0)))
-                .clicked()
-            {
-                self.transport("player.next");
-            }
-        });
-        let mut volume = self.volume;
-        ui.horizontal(|ui| {
-            ui.add_space(((ui.available_width() - 160.0) / 2.0).max(0.0));
-            if ui
-                .add_sized(
-                    Vec2::new(160.0, 18.0),
-                    egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false),
-                )
-                .changed()
-            {
-                self.volume = volume;
-                if let Some(client) = self.client.as_ref() {
-                    let _: Result<serde_json::Value, _> =
-                        client.call("player.volume", &PlayerVolumeParams { volume });
-                }
-            }
-        });
-        ui.add_space(10.0);
-        ui.separator();
-        ui.label(
-            RichText::new("SPECTRUM")
-                .size(10.0)
-                .strong()
-                .color(rgb(theme::current().muted_rgb())),
-        );
-        let (rect, _) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 110.0), egui::Sense::hover());
-        self.paint_bands(ui, rect);
+                ui.add_space(14.0);
+                ui.vertical_centered(|ui| {
+                    if let Some(track) = &self.current {
+                        ui.label(
+                            RichText::new(track.title.as_deref().unwrap_or("Untitled"))
+                                .size(20.0)
+                                .strong(),
+                        );
+                        ui.label(
+                            RichText::new(track.artist.as_deref().unwrap_or("Unknown artist"))
+                                .size(13.0)
+                                .color(Color32::from_rgb(170, 176, 188)),
+                        );
+                        ui.label(
+                            RichText::new(track.album.as_deref().unwrap_or("Unknown album"))
+                                .size(11.0)
+                                .color(rgb(theme::current().muted_rgb())),
+                        );
+                    } else {
+                        ui.label(RichText::new("Nothing playing").size(18.0).strong());
+                        ui.label(
+                            RichText::new("Choose a track from the library")
+                                .size(12.0)
+                                .color(Color32::from_rgb(140, 146, 156)),
+                        );
+                    }
+                });
+                ui.add_space(10.0);
+                let progress = if self.duration_ms > 0 {
+                    self.position_ms as f32 / self.duration_ms as f32
+                } else {
+                    0.0
+                };
+                ui.add(
+                    egui::ProgressBar::new(progress)
+                        .show_percentage()
+                        .desired_height(5.0),
+                );
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format_time(self.position_ms))
+                            .size(10.0)
+                            .color(rgb(theme::current().muted_rgb())),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format_time(self.duration_ms))
+                                .size(10.0)
+                                .color(rgb(theme::current().muted_rgb())),
+                        );
+                    });
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let total = 154.0;
+                    ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
+                    if ui
+                        .add(egui::Button::new("⏮").min_size(Vec2::new(42.0, 42.0)))
+                        .clicked()
+                    {
+                        self.transport("player.previous");
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(if self.playing { "⏸" } else { "▶" }).size(22.0),
+                            )
+                            .min_size(Vec2::new(54.0, 54.0)),
+                        )
+                        .clicked()
+                    {
+                        self.transport(if self.playing {
+                            "player.pause"
+                        } else {
+                            "player.play"
+                        });
+                    }
+                    if ui
+                        .add(egui::Button::new("⏭").min_size(Vec2::new(42.0, 42.0)))
+                        .clicked()
+                    {
+                        self.transport("player.next");
+                    }
+                });
+                let mut volume = self.volume;
+                ui.horizontal(|ui| {
+                    ui.add_space(((ui.available_width() - 160.0) / 2.0).max(0.0));
+                    if ui
+                        .add_sized(
+                            Vec2::new(160.0, 18.0),
+                            egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false),
+                        )
+                        .changed()
+                    {
+                        self.volume = volume;
+                        if let Some(client) = self.client.as_ref() {
+                            let _: Result<serde_json::Value, _> =
+                                client.call("player.volume", &PlayerVolumeParams { volume });
+                        }
+                    }
+                });
+                ui.add_space(10.0);
+                ui.separator();
+                ui.label(
+                    RichText::new("SPECTRUM")
+                        .size(10.0)
+                        .strong()
+                        .color(rgb(theme::current().muted_rgb())),
+                );
+                let (rect, _) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), 110.0),
+                    egui::Sense::hover(),
+                );
+                self.paint_bands(ui, rect);
+            });
     }
 
     fn paint_bands(&self, ui: &egui::Ui, rect: egui::Rect) {
@@ -1825,6 +1855,18 @@ impl eframe::App for Bellatrix {
                         .size(11.0)
                         .color(Color32::from_rgb(140, 146, 156)),
                 );
+                if let Some(track) = &self.current {
+                    ui.separator();
+                    ui.label(
+                        RichText::new(format!(
+                            "{} — {}",
+                            track.title.as_deref().unwrap_or("Untitled"),
+                            track.artist.as_deref().unwrap_or("Unknown artist")
+                        ))
+                        .size(12.0)
+                        .color(rgb(theme::current().text_rgb())),
+                    );
+                }
             });
         });
         egui::SidePanel::left("navigation")
