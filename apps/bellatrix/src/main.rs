@@ -7,8 +7,8 @@ use eframe::egui;
 use egui::{Color32, CornerRadius, RichText, Vec2};
 use sirius_audio_client::Client;
 use sirius_audio_protocol::library::{
-    ArtParams, ArtResult, LibraryRoot, LibraryRootsResult, RemoveRootParams, TagFields,
-    UpdateTagsParams, UpdateTagsResult,
+    ArtParams, ArtResult, Cover, LibraryRoot, LibraryRootsResult, RemoveRootParams, TagFailure,
+    TagFields, UpdateTagsParams, UpdateTagsResult,
 };
 use sirius_audio_protocol::methods::{ScanParams, SearchParams, SearchResult, Track};
 use sirius_audio_protocol::player::{
@@ -42,6 +42,12 @@ enum RowAction {
     MovePlaylist(usize, i32),
 }
 
+enum CoverEdit {
+    Keep,
+    Remove,
+    Set(String),
+}
+
 struct TagEditor {
     open: bool,
     track_ids: Vec<i64>,
@@ -53,7 +59,11 @@ struct TagEditor {
     disc_no: String,
     year: String,
     genre: String,
+    dirty: [bool; 8],
+    mixed: [bool; 8],
+    cover: CoverEdit,
     error: Option<String>,
+    failures: Vec<TagFailure>,
 }
 
 struct Bellatrix {
@@ -1001,35 +1011,51 @@ impl Bellatrix {
             return;
         }
         let ids: Vec<i64> = self.selected.iter().copied().collect();
-        let Some(track) = self
+        let selected: Vec<Track> = self
             .tracks
             .iter()
-            .find(|track| self.selected.contains(&track.id))
+            .filter(|track| self.selected.contains(&track.id))
             .cloned()
-        else {
+            .collect();
+        let Some(first) = selected.first() else {
             return;
         };
+        let text = |get: &dyn Fn(&Track) -> Option<String>| mixed_text(&selected, get);
+        let number = |get: &dyn Fn(&Track) -> Option<i64>| mixed_number(&selected, get);
+        let (title, mixed_title) = text(&|track| track.title.clone());
+        let (artist, mixed_artist) = text(&|track| track.artist.clone());
+        let (album, mixed_album) = text(&|track| track.album.clone());
+        let (album_artist, mixed_album_artist) = text(&|track| track.album_artist.clone());
+        let (track_no, mixed_track_no) = number(&|track| track.track_no);
+        let (disc_no, mixed_disc_no) = number(&|track| track.disc_no);
+        let (year, mixed_year) = number(&|track| track.year);
+        let (genre, mixed_genre) = text(&|track| track.genre.clone());
+        let _ = first;
         self.editor = Some(TagEditor {
             open: true,
             track_ids: ids,
-            title: track.title.clone().unwrap_or_default(),
-            artist: track.artist.clone().unwrap_or_default(),
-            album: track.album.clone().unwrap_or_default(),
-            album_artist: track.album_artist.clone().unwrap_or_default(),
-            track_no: track
-                .track_no
-                .map(|value| value.to_string())
-                .unwrap_or_default(),
-            disc_no: track
-                .disc_no
-                .map(|value| value.to_string())
-                .unwrap_or_default(),
-            year: track
-                .year
-                .map(|value| value.to_string())
-                .unwrap_or_default(),
-            genre: track.genre.clone().unwrap_or_default(),
+            title,
+            artist,
+            album,
+            album_artist,
+            track_no,
+            disc_no,
+            year,
+            genre,
+            dirty: [false; 8],
+            mixed: [
+                mixed_title,
+                mixed_artist,
+                mixed_album,
+                mixed_album_artist,
+                mixed_track_no,
+                mixed_disc_no,
+                mixed_year,
+                mixed_genre,
+            ],
+            cover: CoverEdit::Keep,
             error: None,
+            failures: Vec::new(),
         });
     }
 
@@ -1043,38 +1069,62 @@ impl Bellatrix {
         egui::Window::new("Edit tags")
             .open(&mut open)
             .resizable(true)
-            .default_width(420.0)
+            .default_width(520.0)
             .show(ctx, |ui| {
                 ui.label(
                     RichText::new(format!("{} track(s)", editor.track_ids.len()))
                         .size(11.0)
                         .color(rgb(theme::MUTED_RGB)),
                 );
+                ui.label(
+                    RichText::new("Mixed fields are left blank; edit a field to set it for every selected track. Clear removes the value.")
+                        .size(10.0)
+                        .color(rgb(theme::MUTED_DIM_RGB)),
+                );
                 ui.add_space(8.0);
                 egui::Grid::new("tag-fields")
                     .num_columns(2)
                     .spacing([12.0, 8.0])
                     .show(ui, |ui| {
-                        field(ui, "Title", &mut editor.title);
-                        field(ui, "Artist", &mut editor.artist);
-                        field(ui, "Album", &mut editor.album);
-                        field(ui, "Album artist", &mut editor.album_artist);
-                        field(ui, "Track no", &mut editor.track_no);
-                        field(ui, "Disc no", &mut editor.disc_no);
-                        field(ui, "Year", &mut editor.year);
-                        field(ui, "Genre", &mut editor.genre);
+                        field(ui, "Title", &mut editor.title, &mut editor.dirty[0], editor.mixed[0]);
+                        field(ui, "Artist", &mut editor.artist, &mut editor.dirty[1], editor.mixed[1]);
+                        field(ui, "Album", &mut editor.album, &mut editor.dirty[2], editor.mixed[2]);
+                        field(ui, "Album artist", &mut editor.album_artist, &mut editor.dirty[3], editor.mixed[3]);
+                        field(ui, "Track no", &mut editor.track_no, &mut editor.dirty[4], editor.mixed[4]);
+                        field(ui, "Disc no", &mut editor.disc_no, &mut editor.dirty[5], editor.mixed[5]);
+                        field(ui, "Year", &mut editor.year, &mut editor.dirty[6], editor.mixed[6]);
+                        field(ui, "Genre", &mut editor.genre, &mut editor.dirty[7], editor.mixed[7]);
                     });
+                ui.add_space(8.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Front cover").size(12.0).color(rgb(theme::MUTED_RGB)));
+                    if ui.button("Choose…").clicked() {
+                        if let Some(path) = rfd::FileDialog::new().add_filter("Images", &["jpg", "jpeg", "png"]).pick_file() {
+                            editor.cover = CoverEdit::Set(path.to_string_lossy().to_string());
+                        }
+                    }
+                    if ui.button("Remove").clicked() { editor.cover = CoverEdit::Remove; }
+                    if ui.button("Keep").clicked() { editor.cover = CoverEdit::Keep; }
+                    match &editor.cover {
+                        CoverEdit::Keep => ui.label(RichText::new("unchanged").size(10.0).color(rgb(theme::MUTED_DIM_RGB))),
+                        CoverEdit::Remove => ui.label(RichText::new("will remove").size(10.0).color(rgb(theme::DANGER_RGB))),
+                        CoverEdit::Set(path) => ui.label(RichText::new(path.rsplit('/').next().unwrap_or(path)).size(10.0).color(rgb(theme::ACCENT_RGB))),
+                    };
+                });
                 if let Some(error) = &editor.error {
                     ui.colored_label(rgb(theme::DANGER_RGB), error);
                 }
+                for failure in &editor.failures {
+                    ui.colored_label(
+                        rgb(theme::DANGER_RGB),
+                        format!("#{} {}: {}", failure.track_id, failure.code, failure.message),
+                    );
+                }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Apply").clicked() {
-                        apply = true;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        close = true;
-                    }
+                    if ui.button("Apply").clicked() { apply = true; }
+                    if ui.button("Cancel").clicked() { close = true; }
                 });
             });
         editor.open = open;
@@ -1088,70 +1138,96 @@ impl Bellatrix {
     }
 
     fn apply_editor(&mut self) {
-        let Some(editor) = self.editor.take() else {
+        let Some(mut editor) = self.editor.take() else {
             return;
         };
-        let number = |value: &str| -> Result<Option<i64>, String> {
-            if value.trim().is_empty() {
-                Ok(None)
-            } else {
-                value
-                    .trim()
-                    .parse::<i64>()
-                    .map(Some)
-                    .map_err(|_| "numbers only".to_string())
+        if !editor.dirty.iter().any(|value| *value) && matches!(editor.cover, CoverEdit::Keep) {
+            editor.error = Some("No fields changed".into());
+            self.editor = Some(editor);
+            return;
+        }
+        let parse = |value: &str, dirty: bool| -> Result<Option<Option<i64>>, String> {
+            if !dirty {
+                return Ok(None);
             }
+            if value.trim().is_empty() {
+                return Ok(Some(None));
+            }
+            value
+                .trim()
+                .parse::<i64>()
+                .map(|value| Some(Some(value)))
+                .map_err(|_| "numbers only".to_string())
         };
         let (Ok(track_no), Ok(disc_no), Ok(year)) = (
-            number(&editor.track_no),
-            number(&editor.disc_no),
-            number(&editor.year),
+            parse(&editor.track_no, editor.dirty[4]),
+            parse(&editor.disc_no, editor.dirty[5]),
+            parse(&editor.year, editor.dirty[6]),
         ) else {
-            self.editor = Some(TagEditor {
-                error: Some("Track, disc and year must be numbers".into()),
-                ..editor
-            });
+            editor.error = Some("Track, disc and year must be numbers".into());
+            self.editor = Some(editor);
             return;
         };
-        let text = |value: &str| {
-            Some(if value.trim().is_empty() {
-                None
+        let text = |value: &str, dirty: bool| {
+            if dirty {
+                Some(if value.trim().is_empty() {
+                    None
+                } else {
+                    Some(value.trim().to_string())
+                })
             } else {
-                Some(value.trim().to_string())
-            })
+                None
+            }
+        };
+        let cover = match &editor.cover {
+            CoverEdit::Keep => None,
+            CoverEdit::Remove => Some(Cover {
+                action: "remove".into(),
+                path: None,
+            }),
+            CoverEdit::Set(path) => Some(Cover {
+                action: "set".into(),
+                path: Some(path.clone()),
+            }),
         };
         let params = UpdateTagsParams {
             track_ids: editor.track_ids.clone(),
             fields: TagFields {
-                title: text(&editor.title),
-                artist: text(&editor.artist),
-                album: text(&editor.album),
-                album_artist: text(&editor.album_artist),
-                track_no: Some(track_no),
-                disc_no: Some(disc_no),
-                year: Some(year),
-                genre: text(&editor.genre),
+                title: text(&editor.title, editor.dirty[0]),
+                artist: text(&editor.artist, editor.dirty[1]),
+                album: text(&editor.album, editor.dirty[2]),
+                album_artist: text(&editor.album_artist, editor.dirty[3]),
+                track_no,
+                disc_no,
+                year,
+                genre: text(&editor.genre, editor.dirty[7]),
             },
-            cover: None,
+            cover,
         };
         let Some(client) = self.client.as_ref() else {
             return;
         };
         match client.call::<UpdateTagsResult>("library.update_tags", &params) {
-            Ok(result) => {
-                self.status = if result.failed.is_empty() {
-                    format!("Updated {} track(s)", result.updated.len())
-                } else {
-                    format!(
-                        "{} updated, {} failed",
-                        result.updated.len(),
-                        result.failed.len()
-                    )
-                };
+            Ok(result) if result.failed.is_empty() => {
+                self.status = format!("Updated {} track(s)", result.updated.len());
                 self.selected.clear();
                 self.refresh();
             }
-            Err(error) => self.status = format!("Tag edit failed: {error}"),
+            Ok(result) => {
+                self.status = format!(
+                    "{} updated, {} failed",
+                    result.updated.len(),
+                    result.failed.len()
+                );
+                editor.failures = result.failed;
+                editor.error = Some("Some tracks failed; details below".into());
+                self.editor = Some(editor);
+                self.refresh();
+            }
+            Err(error) => {
+                editor.error = Some(format!("Tag edit failed: {error}"));
+                self.editor = Some(editor);
+            }
         }
     }
 
@@ -1468,14 +1544,56 @@ impl eframe::App for Bellatrix {
     }
 }
 
-fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
-    ui.label(
-        RichText::new(label)
-            .size(12.0)
-            .color(Color32::from_rgb(170, 176, 188)),
-    );
-    ui.add(egui::TextEdit::singleline(value).desired_width(260.0));
+fn field(ui: &mut egui::Ui, label: &str, value: &mut String, dirty: &mut bool, mixed: bool) {
+    ui.label(RichText::new(label).size(12.0).color(rgb(theme::TEXT_RGB)));
+    ui.horizontal(|ui| {
+        let response = ui.add(
+            egui::TextEdit::singleline(value)
+                .hint_text(if mixed { "Mixed" } else { "" })
+                .desired_width(260.0),
+        );
+        if response.changed() {
+            *dirty = true;
+        }
+        if ui.small_button("Clear").clicked() {
+            value.clear();
+            *dirty = true;
+        }
+    });
     ui.end_row();
+}
+
+fn mixed_text(tracks: &[Track], get: &dyn Fn(&Track) -> Option<String>) -> (String, bool) {
+    let values: Vec<Option<String>> = tracks.iter().map(get).collect();
+    let mixed = values.iter().skip(1).any(|value| value != &values[0]);
+    if mixed {
+        (String::new(), true)
+    } else {
+        (
+            values
+                .first()
+                .and_then(|value| value.clone())
+                .unwrap_or_default(),
+            false,
+        )
+    }
+}
+
+fn mixed_number(tracks: &[Track], get: &dyn Fn(&Track) -> Option<i64>) -> (String, bool) {
+    let values: Vec<Option<i64>> = tracks.iter().map(get).collect();
+    let mixed = values.iter().skip(1).any(|value| value != &values[0]);
+    if mixed {
+        (String::new(), true)
+    } else {
+        (
+            values
+                .first()
+                .and_then(|value| *value)
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            false,
+        )
+    }
 }
 
 fn rgb(value: (u8, u8, u8)) -> Color32 {
