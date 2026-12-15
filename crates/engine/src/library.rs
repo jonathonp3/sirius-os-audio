@@ -266,19 +266,30 @@ pub fn list_roots(conn: &Connection) -> Result<Vec<LibraryRoot>> {
 }
 
 pub fn remove_root(conn: &Connection, path: &Path, purge: bool) -> Result<bool> {
-    let canonical = path
-        .canonicalize()
-        .map_err(|_| EngineError::InvalidPath(path.display().to_string()))?;
+    // Stored roots are canonical paths, but the folder may already have been
+    // deleted from disk. Fall back to the stored path instead of failing.
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let path = canonical.to_string_lossy().to_string();
-    let tx = conn.unchecked_transaction()?;
-    let removed = tx.execute("DELETE FROM library_roots WHERE path = ?1", params![path])? > 0;
-    if removed && purge {
-        tx.execute(
-            "DELETE FROM tracks WHERE path = ?1 OR path LIKE ?2",
-            params![path, root_pattern(&path)],
-        )?;
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM library_roots WHERE path = ?1)",
+        params![path],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(false);
     }
-    tx.commit()?;
+    if purge {
+        let ids: Vec<i64> = {
+            let mut statement =
+                conn.prepare("SELECT id FROM tracks WHERE path = ?1 OR path LIKE ?2")?;
+            let rows = statement
+                .query_map(params![path, root_pattern(&path)], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        let _ = delete_tracks(conn, &ids, false)?;
+    }
+    let removed = conn.execute("DELETE FROM library_roots WHERE path = ?1", params![path])? > 0;
     Ok(removed)
 }
 
