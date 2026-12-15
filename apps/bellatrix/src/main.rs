@@ -76,6 +76,9 @@ struct Bellatrix {
     search: String,
     tracks: Vec<Track>,
     library_total: i64,
+    library_loaded: bool,
+    library_dirty: bool,
+    library_query: String,
     queue: Vec<QueueItem>,
     current: Option<Track>,
     playing: bool,
@@ -124,6 +127,9 @@ impl Bellatrix {
             search: String::new(),
             tracks: Vec::new(),
             library_total: 0,
+            library_loaded: false,
+            library_dirty: false,
+            library_query: String::new(),
             queue: Vec::new(),
             current: None,
             playing: false,
@@ -218,28 +224,33 @@ impl Bellatrix {
         if let Ok(player) = player {
             self.apply_player(player);
         }
-        let mut tracks = Vec::new();
-        let mut total = 0;
-        let mut offset = 0;
-        loop {
-            let search: Result<SearchResult, _> = client.call(
-                "library.search",
-                &SearchParams {
-                    query: self.search.clone(),
-                    limit: Some(500),
-                    offset: Some(offset),
-                },
-            );
-            let Ok(search) = search else { break };
-            total = search.total;
-            tracks.extend(search.tracks);
-            offset += 500;
-            if offset >= total || tracks.len() as i64 >= total {
-                break;
+        if !self.library_loaded || self.library_dirty || self.library_query != self.search {
+            let mut tracks = Vec::new();
+            let mut total = 0;
+            let mut offset = 0;
+            loop {
+                let search: Result<SearchResult, _> = client.call(
+                    "library.search",
+                    &SearchParams {
+                        query: self.search.clone(),
+                        limit: Some(500),
+                        offset: Some(offset),
+                    },
+                );
+                let Ok(search) = search else { break };
+                total = search.total;
+                tracks.extend(search.tracks);
+                offset += 500;
+                if offset >= total || tracks.len() as i64 >= total {
+                    break;
+                }
             }
+            self.tracks = tracks;
+            self.library_total = total;
+            self.library_loaded = true;
+            self.library_dirty = false;
+            self.library_query = self.search.clone();
         }
-        self.tracks = tracks;
-        self.library_total = total;
         if let Ok(result) = client.call::<LibraryRootsResult>("library.roots", &EmptyParams {}) {
             self.roots = result.roots;
         }
@@ -651,6 +662,7 @@ impl Bellatrix {
                 );
             }
             self.load_settings();
+            self.library_dirty = true;
             self.refresh();
         }
         if shuffle != self.shuffle {
@@ -670,6 +682,7 @@ impl Bellatrix {
                     self.status = format!("Removed {} missing track(s)", result.removed);
                 }
             }
+            self.library_dirty = true;
             self.refresh();
         }
         if find_duplicates {
@@ -772,6 +785,7 @@ impl Bellatrix {
                 }
             }
             self.duplicates = None;
+            self.library_dirty = true;
             self.refresh();
         }
     }
@@ -935,6 +949,7 @@ impl Bellatrix {
                         .unwrap_or(0);
                     if self.scan_state == "complete" {
                         self.scanning = false;
+                        self.library_dirty = true;
                         self.refresh();
                     }
                 }
@@ -1084,6 +1099,7 @@ impl Bellatrix {
                         .desired_width(320.0),
                 );
                 if ui.button("Search").clicked() {
+                    self.library_dirty = true;
                     self.refresh();
                 }
                 if !playlists.is_empty() {
@@ -1116,11 +1132,12 @@ impl Bellatrix {
         ui.separator();
         let mut action = None;
         if self.view == View::Library {
-            let tracks = self.tracks.clone();
+            let tracks = &self.tracks;
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    for track in tracks {
+                .show_rows(ui, 46.0, tracks.len(), |ui, row_range| {
+                    for index in row_range {
+                        let track = &tracks[index];
                         let selected = self.selected.contains(&track.id)
                             || self
                                 .current
@@ -1156,11 +1173,12 @@ impl Bellatrix {
                     }
                 });
         } else {
-            let items = self.queue.clone();
+            let items = &self.queue;
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    for (index, item) in items.iter().enumerate() {
+                .show_rows(ui, 46.0, items.len(), |ui, row_range| {
+                    for index in row_range {
+                        let item = &items[index];
                         let selected = self
                             .current
                             .as_ref()
@@ -1483,6 +1501,7 @@ impl Bellatrix {
             Ok(result) if result.failed.is_empty() => {
                 self.status = format!("Updated {} track(s)", result.updated.len());
                 self.selected.clear();
+                self.library_dirty = true;
                 self.refresh();
             }
             Ok(result) => {
@@ -1571,12 +1590,13 @@ impl Bellatrix {
             self.sort_playlist(false);
         }
         ui.separator();
-        let entries = self.playlist_entries.clone();
+        let entries = &self.playlist_entries;
         let mut action = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for (index, entry) in entries.iter().enumerate() {
+            .show_rows(ui, 46.0, entries.len(), |ui, row_range| {
+                for index in row_range {
+                    let entry = &entries[index];
                     let selected = self
                         .current
                         .as_ref()
