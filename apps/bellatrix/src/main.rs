@@ -214,6 +214,13 @@ impl Bellatrix {
         visuals.widgets.active.fg_stroke.color = rgb(theme::current().accent_light_rgb());
         visuals.widgets.hovered.bg_fill = rgb(theme::current().panel_rgb());
         visuals.widgets.noninteractive.fg_stroke.color = rgb(theme::current().text_rgb());
+        visuals.widgets.noninteractive.bg_fill = rgb(theme::current().base_rgb());
+        visuals.widgets.inactive.bg_fill = rgb(theme::current().panel_rgb());
+        visuals.widgets.inactive.weak_bg_fill = rgb(theme::current().panel_rgb());
+        visuals.widgets.hovered.weak_bg_fill = rgb(theme::current().panel_rgb());
+        visuals.widgets.hovered.bg_fill = rgb(theme::current().panel_rgb());
+        visuals.widgets.active.weak_bg_fill = rgb(theme::current().accent_tint_rgb());
+        visuals.override_text_color = Some(rgb(theme::current().text_rgb()));
         ctx.set_visuals(visuals);
         let mut style = (*ctx.style()).clone();
         style.spacing.item_spacing = Vec2::new(8.0, 7.0);
@@ -585,6 +592,7 @@ impl Bellatrix {
         let mut remove_root = None;
         let mut cleanup = false;
         let mut find_duplicates = false;
+        let mut reset_now = false;
         let mut crossfade = self.crossfade_ms;
         egui::Window::new("Settings")
             .open(&mut open)
@@ -677,8 +685,8 @@ impl Bellatrix {
                     if ui.button("Find duplicates").clicked() {
                         find_duplicates = true;
                     }
-                    if ui.button("Reset library").clicked() {
-                        self.confirm_reset = true;
+                    if ui.button("Reset library now").clicked() {
+                        reset_now = true;
                     }
                 });
             });
@@ -718,6 +726,9 @@ impl Bellatrix {
             self.library_dirty = true;
             self.refresh();
         }
+        if reset_now {
+            self.reset_library_now();
+        }
         if find_duplicates {
             if let Some(client) = self.client.as_ref() {
                 match client.call::<DuplicatesResult>("library.duplicates", &EmptyParams {}) {
@@ -729,6 +740,37 @@ impl Bellatrix {
                 }
             }
         }
+    }
+
+    fn reset_library_now(&mut self) {
+        let result = self
+            .client
+            .as_ref()
+            .map(|client| client.call::<CleanupResult>("library.reset", &EmptyParams {}));
+        match result {
+            Some(Ok(result)) => {
+                self.status = format!("Removed {} track(s) from library", result.removed)
+            }
+            Some(Err(error)) => {
+                self.status = format!("Reset failed: {error}");
+                return;
+            }
+            None => return,
+        }
+        self.tracks.clear();
+        self.library_total = 0;
+        self.library_loaded = false;
+        self.selected.clear();
+        self.selected_playlist = None;
+        self.playlist_target = None;
+        self.playlist_entries.clear();
+        self.playlists.clear();
+        self.roots.clear();
+        self.duplicates = None;
+        self.library_dirty = true;
+        self.refresh();
+        self.load_settings();
+        self.confirm_reset = false;
     }
 
     fn reset_window(&mut self, ctx: &egui::Context) {
@@ -1240,12 +1282,14 @@ impl Bellatrix {
             let mut target = self.playlist_target;
             let playlists = self.playlists.clone();
             ui.horizontal(|ui| {
-                ui.add(
+                let search_response = ui.add(
                     egui::TextEdit::singleline(&mut self.search)
                         .hint_text("Search title, artist, album…")
                         .desired_width(320.0),
                 );
-                if ui.button("Search").clicked() {
+                let search_enter = search_response.lost_focus()
+                    && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                if search_enter || ui.button("Search").clicked() {
                     self.library_dirty = true;
                     self.refresh();
                 }
@@ -2068,13 +2112,9 @@ impl Bellatrix {
 
 impl eframe::App for Bellatrix {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if ctx.input(|input| input.viewport().close_requested())
-            && sirius_audio_tray::owned_daemon()
-        {
-            if let Some(client) = self.client.as_ref() {
-                let _: Result<serde_json::Value, _> =
-                    client.call_value("system.shutdown", serde_json::json!({}));
-            }
+        if self.tray_available && ctx.input(|input| input.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
         let mut actions = Vec::new();
         if let Some(receiver) = &self.tray_receiver {

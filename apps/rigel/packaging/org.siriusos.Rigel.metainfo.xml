@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.15" date="2026-12-15">
+      <description><p>Visible Library/Settings, shuffle, reset, playlist add and live theme reload.</p></description>
+    </release>
     <release version="0.1.14" date="2026-12-15">
       <description><p>Library view, settings, music folders, themes, playlists and shuffle.</p></description>
     </release>

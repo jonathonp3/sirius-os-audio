@@ -19,7 +19,9 @@ use sirius_audio_protocol::player::{
     PlayerPlayParams, PlayerPlayResult, PlayerStateParams, PlayerStateResult, PlayerToggleResult,
     PlayerVolumeParams, PlayerVolumeResult,
 };
-use sirius_audio_protocol::playlist::{PlaylistCreateParams, PlaylistCreateResult};
+use sirius_audio_protocol::playlist::{
+    PlaylistAddParams, PlaylistCreateParams, PlaylistCreateResult, PlaylistListResult,
+};
 use sirius_audio_protocol::queue::{
     QueueAddParams, QueueAddResult, QueueGetResult, QueueSetShuffleParams,
 };
@@ -112,13 +114,10 @@ fn build_ui(app: &adw::Application) {
         }
     });
     window.add_controller(escape);
-    let close_client = client.clone();
+    let hide_on_close = window.clone();
     window.connect_close_request(move |_| {
-        if sirius_audio_tray::owned_daemon() {
-            let _: Result<serde_json::Value, _> =
-                close_client.call_value("system.shutdown", serde_json::json!({}));
-        }
-        glib::Propagation::Proceed
+        hide_on_close.set_visible(false);
+        glib::Propagation::Stop
     });
     let tray_window = window.clone();
     let tray_client = client.clone();
@@ -180,6 +179,8 @@ fn build_ui(app: &adw::Application) {
     controls.append(&prev);
     controls.append(&play_button);
     controls.append(&next);
+    let shuffle_button = gtk::ToggleButton::with_label("Shuffle");
+    controls.append(&shuffle_button);
 
     let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.01);
     volume.set_value(0.8);
@@ -261,9 +262,9 @@ fn build_ui(app: &adw::Application) {
     let header = adw::HeaderBar::new();
     let title_widget = adw::WindowTitle::new("Rigel", "Sirius Audio");
     header.set_title_widget(Some(&title_widget));
-    let library_button = gtk::Button::from_icon_name("view-list-symbolic");
+    let library_button = gtk::Button::with_label("Library");
     library_button.set_tooltip_text(Some("Library"));
-    let settings_button = gtk::Button::from_icon_name("emblem-system-symbolic");
+    let settings_button = gtk::Button::with_label("Settings");
     settings_button.set_tooltip_text(Some("Settings"));
     header.pack_start(&library_button);
     header.pack_end(&settings_button);
@@ -313,6 +314,16 @@ fn build_ui(app: &adw::Application) {
         .connect_clicked(move |_| open_settings(&settings_window, &settings_state, &settings_ui));
     let search_state = state.clone();
     let search_ui = ui.clone();
+    let shuffle_state = state.clone();
+    shuffle_button.connect_toggled(move |button| {
+        let client = shuffle_state.borrow().client.clone();
+        let _: Result<serde_json::Value, _> = client.call(
+            "queue.set_shuffle",
+            &QueueSetShuffleParams {
+                enabled: button.is_active(),
+            },
+        );
+    });
     search_entry.connect_search_changed(move |entry| {
         let query = entry.text().to_string();
         let client = search_state.borrow().client.clone();
@@ -491,6 +502,16 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
         }
     });
     content.append(&missing_button);
+    let reset_button = gtk::Button::with_label("Reset library");
+    reset_button.add_css_class("destructive-action");
+    let reset_client = state.borrow().client.clone();
+    let reset_ui = ui.clone();
+    let reset_state = state.clone();
+    reset_button.connect_clicked(move |_| {
+        let _: Result<serde_json::Value, _> = reset_client.call("library.reset", &EmptyParams {});
+        refresh(&reset_ui, &reset_state);
+    });
+    content.append(&reset_button);
 
     let theme_title = gtk::Label::new(Some("Theme (restart to apply)"));
     theme_title.set_xalign(0.0);
@@ -508,7 +529,9 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
         if spec != "custom" {
             let _ = sirius_audio_theme::save_builtin(spec);
         }
-        let _ = sirius_audio_theme::set_theme(spec);
+        if sirius_audio_theme::set_theme(spec) {
+            install_css();
+        }
     });
     content.append(&theme_drop);
 
@@ -558,6 +581,40 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
     });
     playlist_box.append(&playlist_button);
     content.append(&playlist_box);
+    if let Ok(result) = state
+        .borrow()
+        .client
+        .call::<PlaylistListResult>("playlist.list", &EmptyParams {})
+    {
+        for playlist in result.playlists {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let name = gtk::Label::new(Some(&format!("{} ({})", playlist.name, playlist.count)));
+            name.set_xalign(0.0);
+            name.set_hexpand(true);
+            row.append(&name);
+            let add_current = gtk::Button::with_label("Add current");
+            let add_client = state.borrow().client.clone();
+            let current_id = state.borrow().current.as_ref().map(|track| track.id);
+            let add_status = status.clone();
+            add_current.connect_clicked(move |_| {
+                if let Some(track_id) = current_id {
+                    let _: Result<serde_json::Value, _> = add_client.call(
+                        "playlist.add",
+                        &PlaylistAddParams {
+                            id: playlist.id,
+                            track_ids: vec![track_id],
+                            position: None,
+                        },
+                    );
+                    add_status.set_text("Added current track to playlist");
+                } else {
+                    add_status.set_text("Play a track first");
+                }
+            });
+            row.append(&add_current);
+            content.append(&row);
+        }
+    }
     content.append(&status);
     window.set_child(Some(&content));
     window.present();

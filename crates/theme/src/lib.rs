@@ -138,8 +138,8 @@ pub fn current() -> &'static Palette {
 pub fn current_name() -> String {
     if let Ok(value) = std::env::var("SIRIUS_AUDIO_THEME") {
         let value = value.trim().to_lowercase();
-        if value == "ant" || value == "sweet" {
-            return value;
+        if value == "ant" || value == "ant-light" || value == "ant_light" || value == "sweet" {
+            return value.replace('_', "-");
         }
         if !value.is_empty() {
             return "custom".into();
