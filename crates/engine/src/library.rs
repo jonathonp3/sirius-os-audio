@@ -635,10 +635,14 @@ pub fn duplicates(conn: &Connection) -> Result<Vec<Vec<TrackRow>>> {
     let mut groups: HashMap<String, Vec<TrackRow>> = HashMap::new();
     for row in rows {
         let key = format!(
-            "{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}",
             row.title.clone().unwrap_or_default().to_lowercase(),
             row.artist.clone().unwrap_or_default().to_lowercase(),
             row.album.clone().unwrap_or_default().to_lowercase(),
+            row.album_artist.clone().unwrap_or_default().to_lowercase(),
+            row.disc_no.unwrap_or(0),
+            row.track_no.unwrap_or(0),
+            row.year.unwrap_or(0),
             row.duration_ms / 1000
         );
         groups.entry(key).or_default().push(row);

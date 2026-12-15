@@ -4,7 +4,7 @@ use std::sync::mpsc::Sender;
 
 pub use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
-use ksni::Tray;
+use ksni::{Icon, Tray};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Action {
@@ -28,6 +28,47 @@ impl Tray for AppTray {
     }
     fn title(&self) -> String {
         self.title.clone()
+    }
+
+    fn icon_pixmap(&self) -> Vec<Icon> {
+        let size = 32usize;
+        let mut data = vec![0u8; size * size * 4];
+        let is_rigel = self.id.contains("rigel");
+        for y in 0..size {
+            for x in 0..size {
+                let dx = x as i32 - 16;
+                let dy = y as i32 - 16;
+                let inside_round = (2..=29).contains(&x)
+                    && (2..=29).contains(&y)
+                    && !(x < 7 && y < 7)
+                    && !(x > 24 && y < 7)
+                    && !(x < 7 && y > 24)
+                    && !(x > 24 && y > 24);
+                let mut pixel = [0u8, 0, 0, 0];
+                if inside_round {
+                    pixel = [255, 30, 40, 44];
+                }
+                if dx * dx + dy * dy <= 11 * 11 {
+                    pixel = [255, 118, 167, 167];
+                }
+                if is_rigel {
+                    if (-4..=6).contains(&dx) && dy.abs() <= dx + 4 {
+                        pixel = [255, 15, 30, 32];
+                    }
+                } else if ((10..14).contains(&x) || (15..19).contains(&x) || (20..24).contains(&x))
+                    && (9..23).contains(&y)
+                {
+                    pixel = [255, 15, 30, 32];
+                }
+                let index = (y * size + x) * 4;
+                data[index..index + 4].copy_from_slice(&pixel);
+            }
+        }
+        vec![Icon {
+            width: size as i32,
+            height: size as i32,
+            data,
+        }]
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {

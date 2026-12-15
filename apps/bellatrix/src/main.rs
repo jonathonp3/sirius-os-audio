@@ -43,6 +43,7 @@ enum RowAction {
     Move(usize, i32),
     RemovePlaylistEntry(i64),
     MovePlaylist(usize, i32),
+    EditTags(i64),
 }
 
 enum CoverEdit {
@@ -116,6 +117,8 @@ struct Bellatrix {
     delete_duplicate_files: bool,
     tray_available: bool,
     tray_receiver: Option<Receiver<sirius_audio_tray::Action>>,
+    zoom: f32,
+    theme_choice: String,
 }
 
 impl Bellatrix {
@@ -167,6 +170,8 @@ impl Bellatrix {
             delete_duplicate_files: false,
             tray_available: false,
             tray_receiver: None,
+            zoom: 1.0,
+            theme_choice: sirius_audio_theme::current_name(),
         };
         let (tray_sender, tray_receiver) = std::sync::mpsc::channel();
         app.tray_available = sirius_audio_tray::spawn(
@@ -287,25 +292,39 @@ impl Bellatrix {
     fn create_playlist(&mut self) {
         let name = self.new_playlist.trim().to_string();
         if name.is_empty() {
+            self.status = "Enter a playlist name first".into();
             return;
         }
-        let Some(client) = self.client.as_ref() else {
-            return;
-        };
-        if let Ok(created) =
+        let created = self.client.as_ref().map(|client| {
             client.call::<PlaylistCreateResult>("playlist.create", &PlaylistCreateParams { name })
-        {
-            self.new_playlist.clear();
-            self.selected_playlist = Some(created.id);
-            self.view = View::Playlist;
-            self.refresh();
-            self.select_playlist(created.id);
-            self.status = format!("Created {}", created.name);
+        });
+        let Some(created) = created else { return };
+        match created {
+            Ok(created) => {
+                self.new_playlist.clear();
+                self.selected_playlist = Some(created.id);
+                self.playlist_target = Some(created.id);
+                self.refresh();
+                if let Some(client) = self.client.as_ref() {
+                    if let Ok(playlist) = client.call::<PlaylistGetResult>(
+                        "playlist.get",
+                        &PlaylistGetParams { id: created.id },
+                    ) {
+                        self.playlist_entries = playlist.entries;
+                    }
+                }
+                self.status = format!("Created {}", created.name);
+            }
+            Err(error) => self.status = format!("Create failed: {error}"),
         }
     }
 
     fn add_selected_to_playlist(&mut self) {
-        let (Some(id), Some(client)) = (self.selected_playlist, self.client.as_ref()) else {
+        let Some(id) = self.playlist_target.or(self.selected_playlist) else {
+            self.status = "Choose a playlist target first".into();
+            return;
+        };
+        let Some(client) = self.client.as_ref() else {
             return;
         };
         if self.selected.is_empty() {
@@ -536,7 +555,6 @@ impl Bellatrix {
         let mut remove_root = None;
         let mut cleanup = false;
         let mut find_duplicates = false;
-        let mut shuffle = self.shuffle;
         let mut crossfade = self.crossfade_ms;
         egui::Window::new("Settings")
             .open(&mut open)
@@ -594,19 +612,6 @@ impl Bellatrix {
                 );
                 ui.add_space(12.0);
                 ui.label(
-                    RichText::new("PLAYBACK")
-                        .size(10.0)
-                        .strong()
-                        .color(rgb(theme::current().muted_rgb())),
-                );
-                ui.checkbox(&mut shuffle, "Shuffle playback order");
-                ui.label(
-                    RichText::new("Shuffles the playback sequence; the queue and playlists stay in their stored order.")
-                        .size(10.0)
-                        .color(rgb(theme::current().muted_dim_rgb())),
-                );
-                ui.add_space(12.0);
-                ui.label(
                     RichText::new("LIBRARY ROOTS")
                         .size(10.0)
                         .strong()
@@ -636,8 +641,12 @@ impl Bellatrix {
                 }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Remove missing tracks").clicked() { cleanup = true; }
-                    if ui.button("Find duplicates").clicked() { find_duplicates = true; }
+                    if ui.button("Remove missing tracks").clicked() {
+                        cleanup = true;
+                    }
+                    if ui.button("Find duplicates").clicked() {
+                        find_duplicates = true;
+                    }
                 });
             });
         self.settings_open = open;
@@ -664,15 +673,6 @@ impl Bellatrix {
             self.load_settings();
             self.library_dirty = true;
             self.refresh();
-        }
-        if shuffle != self.shuffle {
-            self.shuffle = shuffle;
-            if let Some(client) = self.client.as_ref() {
-                let _: Result<serde_json::Value, _> = client.call(
-                    "queue.set_shuffle",
-                    &QueueSetShuffleParams { enabled: shuffle },
-                );
-            }
         }
         if cleanup {
             if let Some(client) = self.client.as_ref() {
@@ -703,59 +703,68 @@ impl Bellatrix {
             return;
         };
         let mut open = true;
-        let mut delete = false;
+        let mut delete_all = false;
+        let mut delete_track: Option<(i64, bool)> = None;
         let mut delete_files = self.delete_duplicate_files;
         egui::Window::new("Duplicate tracks")
             .open(&mut open)
             .resizable(true)
-            .default_width(680.0)
+            .default_width(820.0)
             .show(ctx, |ui| {
-                ui.label(
-                    RichText::new("Keep the first track in each group; remove the rest.")
-                        .size(11.0)
-                        .color(rgb(theme::current().muted_rgb())),
-                );
-                for group in &result.groups {
-                    if let Some(first) = group.first() {
-                        ui.separator();
-                        ui.label(
-                            RichText::new(format!(
-                                "Keep: {}",
-                                first.title.as_deref().unwrap_or("Untitled")
-                            ))
-                            .strong(),
-                        );
-                        ui.label(
-                            RichText::new(&first.path)
-                                .size(10.0)
-                                .color(rgb(theme::current().muted_dim_rgb())),
-                        );
-                        for duplicate in group.iter().skip(1) {
-                            ui.label(
-                                RichText::new(format!("Remove: {}", duplicate.path))
-                                    .size(10.0)
-                                    .color(rgb(theme::current().danger_rgb())),
-                            );
+                ui.label(RichText::new("Right-click a row to delete it. Keep the first track in each group; remove the rest.").size(13.0).color(rgb(theme::current().muted_rgb())));
+                egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
+                    for group in &result.groups {
+                        if let Some(first) = group.first() {
+                            ui.separator();
+                            ui.label(RichText::new(format!(
+                                "{} — {}",
+                                first.title.as_deref().unwrap_or("Untitled"),
+                                first.artist.as_deref().unwrap_or("Unknown artist")
+                            )).size(14.0).strong());
+                            ui.label(RichText::new(format!(
+                                "{} · track {} · disc {} · {}",
+                                first.album.as_deref().unwrap_or("Unknown album"),
+                                first.track_no.unwrap_or(0),
+                                first.disc_no.unwrap_or(0),
+                                format_time(first.duration_ms)
+                            )).size(11.0).color(rgb(theme::current().muted_rgb())));
+                            for (index, track) in group.iter().enumerate() {
+                                let response = ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!(
+                                            "{} {}  {}",
+                                            if index == 0 { "[keep]" } else { "[duplicate]" },
+                                            track.path,
+                                            track.title.as_deref().unwrap_or("Untitled")
+                                        ))
+                                        .size(12.0)
+                                        .color(if index == 0 { rgb(theme::current().text_rgb()) } else { rgb(theme::current().danger_rgb()) }),
+                                    )
+                                    .sense(egui::Sense::click()),
+                                );
+                                response.context_menu(|ui| {
+                                    if ui.button("Delete from app").clicked() {
+                                        delete_track = Some((track.id, false));
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Delete from app and disk").clicked() {
+                                        delete_track = Some((track.id, true));
+                                        ui.close_menu();
+                                    }
+                                });
+                            }
                         }
                     }
-                }
+                });
                 ui.add_space(10.0);
                 ui.checkbox(&mut delete_files, "Also delete duplicate files from disk");
                 if delete_files {
-                    ui.label(
-                        RichText::new("Files removed from disk cannot be restored by the app.")
-                            .size(10.0)
-                            .color(rgb(theme::current().danger_rgb())),
-                    );
+                    ui.label(RichText::new("Files removed from disk cannot be restored by the app.").size(12.0).color(rgb(theme::current().danger_rgb())));
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Remove duplicates").clicked() {
-                        delete = true;
-                    }
-                    if ui.button("Close").clicked() {
-                        self.duplicates = None;
-                    }
+                    if ui.button("Remove duplicates (keep first)").clicked() { delete_all = true; }
+                    if ui.button("Close").clicked() { self.duplicates = None; }
                 });
             });
         if !open {
@@ -763,7 +772,34 @@ impl Bellatrix {
             return;
         }
         self.delete_duplicate_files = delete_files;
-        if delete {
+        if let Some((track_id, delete_file)) = delete_track {
+            if let Some(client) = self.client.as_ref() {
+                let result: Result<DeleteTracksResult, _> = client.call(
+                    "library.delete_tracks",
+                    &DeleteTracksParams {
+                        track_ids: vec![track_id],
+                        delete_files: delete_file,
+                    },
+                );
+                if let Ok(result) = result {
+                    self.status = format!(
+                        "Removed {} track(s), {} file(s)",
+                        result.removed, result.deleted_files
+                    );
+                }
+            }
+            self.library_dirty = true;
+            self.refresh();
+            if let Some(client) = self.client.as_ref() {
+                if let Ok(result) =
+                    client.call::<DuplicatesResult>("library.duplicates", &EmptyParams {})
+                {
+                    self.duplicates = Some(result);
+                }
+            }
+            return;
+        }
+        if delete_all {
             let ids: Vec<i64> = result
                 .groups
                 .iter()
@@ -992,6 +1028,17 @@ impl Bellatrix {
                 .strong()
                 .color(rgb(theme::current().muted_rgb())),
         );
+        ui.add_space(8.0);
+        let name_response = ui.add(
+            egui::TextEdit::singleline(&mut self.new_playlist)
+                .hint_text("New playlist")
+                .desired_width(150.0),
+        );
+        let enter =
+            name_response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        if enter || ui.button("Create playlist").clicked() {
+            self.create_playlist();
+        }
         ui.add_space(4.0);
         let playlists = self.playlists.clone();
         for playlist in playlists {
@@ -1006,15 +1053,6 @@ impl Bellatrix {
             {
                 self.select_playlist(playlist.id);
             }
-        }
-        ui.add_space(8.0);
-        ui.add(
-            egui::TextEdit::singleline(&mut self.new_playlist)
-                .hint_text("New playlist")
-                .desired_width(150.0),
-        );
-        if ui.button("Create playlist").clicked() {
-            self.create_playlist();
         }
         ui.add_space(14.0);
         if ui.button("Add music folder").clicked() {
@@ -1079,6 +1117,9 @@ impl Bellatrix {
                 ui.add_space(8.0);
                 if ui.button("Select all").clicked() {
                     self.select_all_library();
+                }
+                if ui.button("Clear selection").clicked() {
+                    self.clear_library_selection();
                 }
                 if ui
                     .button(format!("Edit tags ({})", self.selected.len()))
@@ -1165,6 +1206,12 @@ impl Bellatrix {
                             })
                             .min_size(Vec2::new(ui.available_width(), 42.0)),
                         );
+                        response.context_menu(|ui| {
+                            if ui.button("Edit tags").clicked() {
+                                action = Some(RowAction::EditTags(track.id));
+                                ui.close_menu();
+                            }
+                        });
                         if response.double_clicked() {
                             action = Some(RowAction::Play(track.id));
                         } else if response.clicked() {
@@ -1231,6 +1278,13 @@ impl Bellatrix {
             Some(RowAction::Move(index, delta)) => self.move_queue(index, delta),
             Some(RowAction::RemovePlaylistEntry(entry)) => self.remove_playlist_entry(entry),
             Some(RowAction::MovePlaylist(index, delta)) => self.move_playlist_entry(index, delta),
+            Some(RowAction::EditTags(track_id)) => {
+                if !self.selected.contains(&track_id) {
+                    self.selected.clear();
+                    self.selected.insert(track_id);
+                }
+                self.open_editor();
+            }
             None => {}
         }
     }
@@ -1252,6 +1306,10 @@ impl Bellatrix {
 
     fn select_all_library(&mut self) {
         self.selected = self.tracks.iter().map(|track| track.id).collect();
+    }
+
+    fn clear_library_selection(&mut self) {
+        self.selected.clear();
     }
 
     fn sort_playlist(&mut self, by_album: bool) {
@@ -1723,8 +1781,9 @@ impl Bellatrix {
                     });
                 });
                 ui.add_space(6.0);
+                let mut theme_change = None;
                 ui.horizontal(|ui| {
-                    let total = 154.0;
+                    let total = 310.0;
                     ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
                     if ui
                         .add(egui::Button::new("⏮").min_size(Vec2::new(42.0, 42.0)))
@@ -1753,7 +1812,59 @@ impl Bellatrix {
                     {
                         self.transport("player.next");
                     }
+                    if ui
+                        .selectable_label(self.shuffle, "🔀")
+                        .on_hover_text("Shuffle playback order")
+                        .clicked()
+                    {
+                        self.shuffle = !self.shuffle;
+                        if let Some(client) = self.client.as_ref() {
+                            let _: Result<serde_json::Value, _> = client.call(
+                                "queue.set_shuffle",
+                                &QueueSetShuffleParams {
+                                    enabled: self.shuffle,
+                                },
+                            );
+                        }
+                    }
+                    let current = self.theme_choice.clone();
+                    let label = match current.as_str() {
+                        "ant" => "Ant",
+                        "sweet" => "Sweet",
+                        _ => "Custom",
+                    };
+                    egui::ComboBox::from_id_salt("player-theme")
+                        .selected_text(format!("Theme: {label}"))
+                        .width(110.0)
+                        .show_ui(ui, |ui| {
+                            for choice in ["ant", "sweet", "custom"] {
+                                if ui
+                                    .selectable_label(
+                                        self.theme_choice == choice,
+                                        match choice {
+                                            "ant" => "Ant",
+                                            "sweet" => "Sweet",
+                                            _ => "Custom",
+                                        },
+                                    )
+                                    .clicked()
+                                {
+                                    theme_change = Some(choice.to_string());
+                                }
+                            }
+                        });
                 });
+                if let Some(choice) = theme_change {
+                    if sirius_audio_theme::set_theme(&choice) {
+                        if choice != "custom" {
+                            let _ = sirius_audio_theme::save_builtin(&choice);
+                        }
+                        self.theme_choice = choice;
+                        self.configure_style(ui.ctx());
+                    } else {
+                        self.status = "Could not load theme".into();
+                    }
+                }
                 let mut volume = self.volume;
                 ui.horizontal(|ui| {
                     ui.add_space(((ui.available_width() - 160.0) / 2.0).max(0.0));
@@ -1805,6 +1916,7 @@ impl Bellatrix {
             return;
         }
         let count = self.bands.len().max(1);
+        let peak = self.bands.iter().copied().fold(0.0_f32, f32::max).max(0.02);
         let gap = 2.0;
         let width = (rect.width() - gap * (count as f32 + 1.0)) / count as f32;
         let accent = self
@@ -1813,7 +1925,7 @@ impl Bellatrix {
             .copied()
             .unwrap_or(rgb(theme::current().accent_rgb()));
         for (index, value) in self.bands.iter().enumerate() {
-            let height = (rect.height() - 8.0) * value.clamp(0.0, 1.0);
+            let height = (rect.height() - 8.0) * (value / peak).clamp(0.0, 1.0).sqrt();
             let x = rect.left() + gap + index as f32 * (width + gap);
             let bar = egui::Rect::from_min_max(
                 egui::pos2(x, rect.bottom() - 4.0 - height),
@@ -1853,6 +1965,7 @@ impl eframe::App for Bellatrix {
                 }
             }
         }
+        ctx.set_zoom_factor(self.zoom);
         ctx.request_repaint_after(Duration::from_millis(50));
         self.ensure_texture(ctx);
         self.drain_events();
@@ -1887,6 +2000,31 @@ impl eframe::App for Bellatrix {
                         .color(rgb(theme::current().text_rgb())),
                     );
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mut zoom = self.zoom;
+                    egui::ComboBox::from_id_salt("ui-zoom")
+                        .selected_text(format!("{}%", (zoom * 100.0).round() as i32))
+                        .show_ui(ui, |ui| {
+                            for value in [0.8, 0.9, 1.0, 1.1, 1.25, 1.5] {
+                                if ui
+                                    .selectable_value(
+                                        &mut zoom,
+                                        value,
+                                        format!("{}%", (value * 100.0).round() as i32),
+                                    )
+                                    .clicked()
+                                {
+                                    self.zoom = zoom;
+                                    ui.ctx().set_zoom_factor(zoom);
+                                }
+                            }
+                        });
+                    ui.label(
+                        RichText::new("Size")
+                            .size(11.0)
+                            .color(rgb(theme::current().muted_rgb())),
+                    );
+                });
             });
         });
         egui::SidePanel::left("navigation")

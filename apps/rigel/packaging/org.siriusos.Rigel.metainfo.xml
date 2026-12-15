@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.11" date="2026-12-15">
+      <description><p>Tray icon pixmap and shared duplicate grouping refinements.</p></description>
+    </release>
     <release version="0.1.8" date="2026-12-15">
       <description><p>Recover stale daemon sockets and restart the daemon when needed.</p></description>
     </release>

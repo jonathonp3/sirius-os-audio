@@ -1,7 +1,7 @@
 //! Runtime theme selection for Rigel and Bellatrix.
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 #[derive(Clone)]
 pub struct Palette {
@@ -32,7 +32,6 @@ impl Palette {
             |start: usize| u8::from_str_radix(&value[start..start + 2], 16).unwrap_or(128);
         (channel(0), channel(2), channel(4))
     }
-
     pub fn bg_rgb(&self) -> (u8, u8, u8) {
         self.rgb(&self.bg)
     }
@@ -119,28 +118,89 @@ pub fn sweet() -> Palette {
     )
 }
 
+static CURRENT: OnceLock<RwLock<&'static Palette>> = OnceLock::new();
+
+fn cell() -> &'static RwLock<&'static Palette> {
+    CURRENT.get_or_init(|| RwLock::new(Box::leak(Box::new(load()))))
+}
+
 pub fn current() -> &'static Palette {
-    static CURRENT: OnceLock<Palette> = OnceLock::new();
-    CURRENT.get_or_init(load)
+    *cell().read().unwrap()
+}
+
+pub fn current_name() -> String {
+    if let Ok(value) = std::env::var("SIRIUS_AUDIO_THEME") {
+        let value = value.trim().to_lowercase();
+        if value == "ant" || value == "sweet" {
+            return value;
+        }
+        if !value.is_empty() {
+            return "custom".into();
+        }
+    }
+    if config_path().exists() {
+        "custom".into()
+    } else {
+        "ant".into()
+    }
+}
+
+pub fn set_theme(spec: &str) -> bool {
+    let Some(next) = select(spec) else {
+        return false;
+    };
+    *cell().write().unwrap() = Box::leak(Box::new(next));
+    true
+}
+
+pub fn save_builtin(spec: &str) -> bool {
+    let palette = match spec {
+        "ant" => ant(),
+        "sweet" => sweet(),
+        _ => return false,
+    };
+    let value = serde_json::json!({
+        "bg": palette.bg, "base": palette.base, "panel": palette.panel, "border": palette.border,
+        "text": palette.text, "text_soft": palette.text_soft, "muted": palette.muted,
+        "muted_dim": palette.muted_dim, "accent": palette.accent, "accent_light": palette.accent_light,
+        "accent_fg": palette.accent_fg, "accent_tint": palette.accent_tint,
+        "purple": palette.purple, "blue": palette.blue, "danger": palette.danger,
+    });
+    let path = config_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(
+        path,
+        serde_json::to_string_pretty(&value).unwrap_or_default(),
+    )
+    .is_ok()
+}
+
+fn select(spec: &str) -> Option<Palette> {
+    let spec = spec.trim();
+    if spec.eq_ignore_ascii_case("ant") {
+        return Some(ant());
+    }
+    if spec.eq_ignore_ascii_case("sweet") {
+        return Some(sweet());
+    }
+    if spec.eq_ignore_ascii_case("custom") {
+        return load_file(&config_path());
+    }
+    if spec.is_empty() {
+        return None;
+    }
+    load_file(&PathBuf::from(spec))
 }
 
 fn load() -> Palette {
     if let Ok(value) = std::env::var("SIRIUS_AUDIO_THEME") {
-        let value = value.trim();
-        if value.eq_ignore_ascii_case("ant") {
-            return ant();
-        }
-        if value.eq_ignore_ascii_case("sweet") {
-            return sweet();
-        }
-        if let Some(palette) = load_file(&PathBuf::from(value)) {
+        if let Some(palette) = select(value.trim()) {
             return palette;
         }
     }
-    if let Some(palette) = load_file(&config_path()) {
-        return palette;
-    }
-    ant()
+    load_file(&config_path()).unwrap_or_else(ant)
 }
 
 fn config_path() -> PathBuf {
