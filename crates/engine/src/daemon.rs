@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -56,6 +56,7 @@ struct Server {
     stop: Arc<AtomicBool>,
     art_dir: PathBuf,
     db: PathBuf,
+    scans: Arc<AtomicUsize>,
 }
 
 pub fn is_running(socket: &Path) -> bool {
@@ -86,6 +87,7 @@ pub fn serve(db: &Path, socket: &Path) -> Result<()> {
         stop: Arc::new(AtomicBool::new(false)),
         art_dir: db.parent().unwrap_or_else(|| Path::new(".")).join("art"),
         db: db.to_path_buf(),
+        scans: Arc::new(AtomicUsize::new(0)),
     });
     while !server.stop.load(Ordering::SeqCst) {
         match listener.accept() {
@@ -341,7 +343,16 @@ fn dispatch_scan(
     let writer = writer.clone();
     let db = server.db.clone();
     let art_dir = server.art_dir.clone();
+    let scans = server.scans.clone();
+    scans.fetch_add(1, Ordering::SeqCst);
     std::thread::spawn(move || {
+        struct ScanGuard(Arc<AtomicUsize>);
+        impl Drop for ScanGuard {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let _guard = ScanGuard(scans);
         let Ok(conn) = crate::db::open_and_migrate(&db) else {
             let _ = send_value(
                 &writer,
@@ -527,6 +538,14 @@ fn dispatch(
             serde_json::to_value(result)
         }
         "library.reset" => {
+            // Let an in-flight scan finish before clearing; otherwise it can
+            // re-insert tracks after the reset commits.
+            for _ in 0..600 {
+                if server.scans.load(Ordering::SeqCst) == 0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
             let removed = library::reset_library(&conn).map_err(internal)?;
             serde_json::to_value(CleanupResult { removed })
         }

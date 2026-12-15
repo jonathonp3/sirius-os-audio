@@ -20,7 +20,8 @@ use sirius_audio_protocol::player::{
     PlayerVolumeParams, PlayerVolumeResult,
 };
 use sirius_audio_protocol::playlist::{
-    PlaylistAddParams, PlaylistCreateParams, PlaylistCreateResult, PlaylistListResult,
+    PlaylistAddParams, PlaylistCreateParams, PlaylistCreateResult, PlaylistGetParams,
+    PlaylistGetResult, PlaylistListResult,
 };
 use sirius_audio_protocol::queue::{
     QueueAddParams, QueueAddResult, QueueGetResult, QueueSetShuffleParams,
@@ -127,10 +128,8 @@ fn build_ui(app: &adw::Application) {
                 sirius_audio_tray::Action::Show => tray_window.present(),
                 sirius_audio_tray::Action::Hide => tray_window.set_visible(false),
                 sirius_audio_tray::Action::Quit => {
-                    if sirius_audio_tray::owned_daemon() {
-                        let _: Result<serde_json::Value, _> =
-                            tray_client.call_value("system.shutdown", serde_json::json!({}));
-                    }
+                    let _: Result<serde_json::Value, _> =
+                        tray_client.call_value("system.shutdown", serde_json::json!({}));
                     std::process::exit(0);
                 }
             }
@@ -517,19 +516,26 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
     theme_title.set_xalign(0.0);
     theme_title.add_css_class("section-title");
     content.append(&theme_title);
-    let theme_names = ["Ant", "Ant Light", "Sweet", "Custom"];
+    let theme_names = ["Ant", "Light", "Dark", "Sweet", "Custom"];
     let theme_drop = gtk::DropDown::from_strings(&theme_names);
     theme_drop.connect_selected_notify(|drop| {
         let spec = match drop.selected() {
             0 => "ant",
-            1 => "ant-light",
-            2 => "sweet",
+            1 => "light",
+            2 => "dark",
+            3 => "sweet",
             _ => "custom",
         };
         if spec != "custom" {
             let _ = sirius_audio_theme::save_builtin(spec);
         }
         if sirius_audio_theme::set_theme(spec) {
+            let manager = adw::StyleManager::default();
+            if spec == "light" {
+                manager.set_color_scheme(adw::ColorScheme::ForceLight);
+            } else if spec == "dark" || spec == "ant" || spec == "sweet" {
+                manager.set_color_scheme(adw::ColorScheme::ForceDark);
+            }
             install_css();
         }
     });
@@ -592,6 +598,26 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
             name.set_xalign(0.0);
             name.set_hexpand(true);
             row.append(&name);
+            let show_button = gtk::Button::with_label("Show");
+            let show_client = state.borrow().client.clone();
+            let show_state = state.clone();
+            let show_ui = ui.clone();
+            let show_id = playlist.id;
+            show_button.connect_clicked(move |_| {
+                if let Ok(playlist) = show_client
+                    .call::<PlaylistGetResult>("playlist.get", &PlaylistGetParams { id: show_id })
+                {
+                    let tracks: Vec<Track> = playlist
+                        .entries
+                        .into_iter()
+                        .map(|entry| entry.track)
+                        .collect();
+                    show_state.borrow_mut().library = tracks;
+                    show_state.borrow_mut().show_library = true;
+                    render_list(&show_ui, &show_state);
+                }
+            });
+            row.append(&show_button);
             let add_current = gtk::Button::with_label("Add current");
             let add_client = state.borrow().client.clone();
             let current_id = state.borrow().current.as_ref().map(|track| track.id);

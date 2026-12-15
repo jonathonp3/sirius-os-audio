@@ -119,7 +119,6 @@ struct Bellatrix {
     duplicates: Option<DuplicatesResult>,
     delete_duplicate_files: bool,
     tray_available: bool,
-    tray_receiver: Option<Receiver<sirius_audio_tray::Action>>,
     zoom: f32,
     theme_choice: String,
     confirm_reset: bool,
@@ -173,7 +172,6 @@ impl Bellatrix {
             duplicates: None,
             delete_duplicate_files: false,
             tray_available: false,
-            tray_receiver: None,
             zoom: 1.0,
             theme_choice: sirius_audio_theme::current_name(),
             confirm_reset: false,
@@ -185,8 +183,29 @@ impl Bellatrix {
             "org.siriusos.Bellatrix",
             tray_sender.clone(),
         );
-        app.tray_receiver = Some(tray_receiver);
         acquire_instance(tray_sender);
+        let tray_ctx = cc.egui_ctx.clone();
+        std::thread::spawn(move || {
+            while let Ok(action) = tray_receiver.recv() {
+                match action {
+                    sirius_audio_tray::Action::Show => {
+                        tray_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                        tray_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                        tray_ctx.request_repaint();
+                    }
+                    sirius_audio_tray::Action::Hide => {
+                        tray_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                    }
+                    sirius_audio_tray::Action::Quit => {
+                        if let Ok(client) = Client::connect_default() {
+                            let _: Result<serde_json::Value, _> =
+                                client.call_value("system.shutdown", serde_json::json!({}));
+                        }
+                        std::process::exit(0);
+                    }
+                }
+            }
+        });
         app.configure_style(&cc.egui_ctx);
         match Client::connect_default() {
             Ok(client) => {
@@ -202,7 +221,11 @@ impl Bellatrix {
     }
 
     fn configure_style(&self, ctx: &egui::Context) {
-        let mut visuals = egui::Visuals::dark();
+        let mut visuals = if theme::current().is_light() {
+            egui::Visuals::light()
+        } else {
+            egui::Visuals::dark()
+        };
         visuals.panel_fill = rgb(theme::current().bg_rgb());
         visuals.window_fill = rgb(theme::current().bg_rgb());
         visuals.extreme_bg_color = rgb(theme::current().base_rgb());
@@ -211,7 +234,7 @@ impl Bellatrix {
         visuals.selection.stroke.color = rgb(theme::current().accent_fg_rgb());
         visuals.hyperlink_color = rgb(theme::current().accent_rgb());
         visuals.widgets.active.bg_fill = rgb(theme::current().accent_tint_rgb());
-        visuals.widgets.active.fg_stroke.color = rgb(theme::current().accent_light_rgb());
+        visuals.widgets.active.fg_stroke.color = rgb(theme::current().text_rgb());
         visuals.widgets.hovered.bg_fill = rgb(theme::current().panel_rgb());
         visuals.widgets.noninteractive.fg_stroke.color = rgb(theme::current().text_rgb());
         visuals.widgets.noninteractive.bg_fill = rgb(theme::current().base_rgb());
@@ -1344,11 +1367,7 @@ impl Bellatrix {
                                     track.album.as_deref().unwrap_or("Unknown album")
                                 ))
                                 .size(14.0)
-                                .color(if selected {
-                                    rgb(theme::current().accent_light_rgb())
-                                } else {
-                                    rgb(theme::current().text_rgb())
-                                }),
+                                .color(rgb(theme::current().text_rgb())),
                             )
                             .fill(if selected {
                                 rgb(theme::current().accent_tint_rgb())
@@ -1409,11 +1428,7 @@ impl Bellatrix {
                                         item.track.album.as_deref().unwrap_or("Unknown album")
                                     ))
                                     .size(14.0)
-                                    .color(if selected {
-                                        rgb(theme::current().accent_light_rgb())
-                                    } else {
-                                        rgb(theme::current().text_rgb())
-                                    }),
+                                    .color(rgb(theme::current().text_rgb())),
                                 )
                                 .fill(if selected {
                                     rgb(theme::current().accent_tint_rgb())
@@ -1844,11 +1859,7 @@ impl Bellatrix {
                                     entry.track.album.as_deref().unwrap_or("Unknown album")
                                 ))
                                 .size(14.0)
-                                .color(if selected {
-                                    rgb(theme::current().accent_light_rgb())
-                                } else {
-                                    rgb(theme::current().text_rgb())
-                                }),
+                                .color(rgb(theme::current().text_rgb())),
                             )
                             .fill(if selected {
                                 rgb(theme::current().accent_tint_rgb())
@@ -2002,6 +2013,8 @@ impl Bellatrix {
                     let current = self.theme_choice.clone();
                     let label = match current.as_str() {
                         "ant" => "Ant",
+                        "light" => "Light",
+                        "dark" => "Dark",
                         "ant-light" => "Ant Light",
                         "sweet" => "Sweet",
                         _ => "Custom",
@@ -2010,12 +2023,14 @@ impl Bellatrix {
                         .selected_text(format!("Theme: {label}"))
                         .width(110.0)
                         .show_ui(ui, |ui| {
-                            for choice in ["ant", "ant-light", "sweet", "custom"] {
+                            for choice in ["ant", "light", "dark", "ant-light", "sweet", "custom"] {
                                 if ui
                                     .selectable_label(
                                         self.theme_choice == choice,
                                         match choice {
                                             "ant" => "Ant",
+                                            "light" => "Light",
+                                            "dark" => "Dark",
                                             "ant-light" => "Ant Light",
                                             "sweet" => "Sweet",
                                             _ => "Custom",
@@ -2115,32 +2130,6 @@ impl eframe::App for Bellatrix {
         if self.tray_available && ctx.input(|input| input.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-        }
-        let mut actions = Vec::new();
-        if let Some(receiver) = &self.tray_receiver {
-            while let Ok(action) = receiver.try_recv() {
-                actions.push(action);
-            }
-        }
-        for action in actions {
-            match action {
-                sirius_audio_tray::Action::Show => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                }
-                sirius_audio_tray::Action::Hide => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                }
-                sirius_audio_tray::Action::Quit => {
-                    if sirius_audio_tray::owned_daemon() {
-                        if let Some(client) = self.client.as_ref() {
-                            let _: Result<serde_json::Value, _> =
-                                client.call_value("system.shutdown", serde_json::json!({}));
-                        }
-                    }
-                    std::process::exit(0);
-                }
-            }
         }
         ctx.set_zoom_factor(self.zoom);
         ctx.request_repaint_after(Duration::from_millis(50));

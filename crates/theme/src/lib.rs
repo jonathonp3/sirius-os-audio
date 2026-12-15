@@ -65,6 +65,10 @@ impl Palette {
     pub fn danger_rgb(&self) -> (u8, u8, u8) {
         self.rgb(&self.danger)
     }
+    pub fn is_light(&self) -> bool {
+        let (r, g, b) = self.bg_rgb();
+        0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32 > 128.0
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -138,7 +142,13 @@ pub fn current() -> &'static Palette {
 pub fn current_name() -> String {
     if let Ok(value) = std::env::var("SIRIUS_AUDIO_THEME") {
         let value = value.trim().to_lowercase();
-        if value == "ant" || value == "ant-light" || value == "ant_light" || value == "sweet" {
+        if value == "ant"
+            || value == "dark"
+            || value == "ant-light"
+            || value == "ant_light"
+            || value == "light"
+            || value == "sweet"
+        {
             return value.replace('_', "-");
         }
         if !value.is_empty() {
