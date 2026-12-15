@@ -870,6 +870,27 @@ fn load_art(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track: Option<&Track>) {
     }
 }
 
+fn play_track(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_id: i64) {
+    let client = state.borrow().client.clone();
+    let _: Result<QueueAddResult, _> = client.call(
+        "queue.add",
+        &QueueAddParams {
+            track_ids: vec![track_id],
+            position: None,
+        },
+    );
+    let result: Result<PlayerPlayResult, _> = client.call(
+        "player.play",
+        &PlayerPlayParams {
+            track_id: Some(track_id),
+        },
+    );
+    if let Err(error) = result {
+        set_status(ui, &format!("Playback failed: {error}"));
+    }
+    refresh(ui, state);
+}
+
 fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     while let Some(child) = ui.queue_list.first_child() {
         ui.queue_list.remove(&child);
@@ -911,23 +932,13 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         let track_id = track.id;
         let s = state.clone();
         let u = ui.clone();
-        row.connect_activate(move |_| {
-            let client = s.borrow().client.clone();
-            let _: Result<QueueAddResult, _> = client.call(
-                "queue.add",
-                &QueueAddParams {
-                    track_ids: vec![track_id],
-                    position: None,
-                },
-            );
-            let _: Result<PlayerPlayResult, _> = client.call(
-                "player.play",
-                &PlayerPlayParams {
-                    track_id: Some(track_id),
-                },
-            );
-            refresh(&u, &s);
+        let click = gtk::GestureClick::new();
+        let click_state = s.clone();
+        let click_ui = u.clone();
+        click.connect_released(move |_, _, _, _| {
+            play_track(&click_ui, &click_state, track_id);
         });
+        row.add_controller(click);
         ui.queue_list.append(&row);
     }
 }

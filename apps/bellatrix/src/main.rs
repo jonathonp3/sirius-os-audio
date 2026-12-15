@@ -2327,8 +2327,7 @@ fn mixed_number(tracks: &[Track], get: &dyn Fn(&Track) -> Option<i64>) -> (Strin
 }
 
 fn selection_fill() -> Color32 {
-    let (r, g, b) = theme::current().accent_light_rgb();
-    Color32::from_rgba_unmultiplied(r, g, b, 80)
+    rgb(theme::current().accent_light_rgb())
 }
 
 fn rgb(value: (u8, u8, u8)) -> Color32 {
