@@ -1,6 +1,7 @@
 use gtk4 as gtk;
 use gtk4::gdk;
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -33,6 +34,10 @@ struct State {
     current: Option<Track>,
     queue: Vec<Track>,
     library: Vec<Track>,
+    selected: HashSet<i64>,
+    selection_anchor: Option<i64>,
+    selection_order: Vec<i64>,
+    selection_target: Option<i64>,
     playlists: Vec<PlaylistSummary>,
     show_library: bool,
     show_playlists: bool,
@@ -56,6 +61,8 @@ struct Ui {
     status: gtk::Label,
     volume: gtk::Scale,
     queue_count: gtk::Label,
+    selection_label: gtk::Label,
+    playlist_drop: gtk::DropDown,
 }
 
 fn main() -> glib::ExitCode {
@@ -93,6 +100,10 @@ fn build_ui(app: &adw::Application) {
         current: None,
         queue: Vec::new(),
         library: Vec::new(),
+        selected: HashSet::new(),
+        selection_anchor: None,
+        selection_order: Vec::new(),
+        selection_target: None,
         playlists: Vec::new(),
         show_library: false,
         show_playlists: false,
@@ -245,10 +256,20 @@ fn build_ui(app: &adw::Application) {
     status.add_css_class("status");
     status.set_xalign(0.0);
 
+    let selection_label = gtk::Label::new(Some("Select with Ctrl/Shift-click"));
+    selection_label.add_css_class("dim");
+    selection_label.set_xalign(0.0);
+    let playlist_drop = gtk::DropDown::from_strings(&["No playlists"]);
+    let add_selected = gtk::Button::with_label("Add selected");
+    let selection_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    selection_bar.append(&selection_label);
+    selection_bar.append(&playlist_drop);
+    selection_bar.append(&add_selected);
     let right = gtk::Box::new(gtk::Orientation::Vertical, 10);
     right.add_css_class("queue-pane");
     right.set_hexpand(true);
     right.append(&queue_header);
+    right.append(&selection_bar);
     right.append(&scrolled);
     right.append(&status);
 
@@ -300,6 +321,8 @@ fn build_ui(app: &adw::Application) {
         status: status.clone(),
         volume: volume.clone(),
         queue_count: queue_count.clone(),
+        selection_label: selection_label.clone(),
+        playlist_drop: playlist_drop.clone(),
     });
 
     wire_controls(&ui, &state);
@@ -322,6 +345,61 @@ fn build_ui(app: &adw::Application) {
             }
         }
         render_list(&button_ui, &button_state);
+    });
+    let target_state = state.clone();
+    let target_drop = playlist_drop.clone();
+    playlist_drop.connect_selected_notify(move |drop| {
+        let index = drop.selected() as usize;
+        let id = target_state
+            .borrow()
+            .playlists
+            .get(index)
+            .map(|playlist| playlist.id);
+        target_state.borrow_mut().selection_target = id;
+    });
+    let add_state = state.clone();
+    let add_ui = ui.clone();
+    add_selected.connect_clicked(move |_| {
+        let (target, track_ids) = {
+            let state = add_state.borrow();
+            let target = state
+                .selection_target
+                .or_else(|| state.playlists.first().map(|playlist| playlist.id));
+            let ids: Vec<i64> = state
+                .selection_order
+                .iter()
+                .copied()
+                .filter(|id| state.selected.contains(id))
+                .collect();
+            (target, ids)
+        };
+        let Some(target) = target else {
+            set_status(&add_ui, "Create a playlist first");
+            return;
+        };
+        if track_ids.is_empty() {
+            set_status(&add_ui, "Select tracks with Ctrl or Shift");
+            return;
+        }
+        let client = add_state.borrow().client.clone();
+        let result = client.call::<serde_json::Value>(
+            "playlist.add",
+            &PlaylistAddParams {
+                id: target,
+                track_ids: track_ids.clone(),
+                position: None,
+            },
+        );
+        if result.is_ok() {
+            add_state.borrow_mut().selected.clear();
+            set_status(
+                &add_ui,
+                &format!("Added {} track(s) to playlist", track_ids.len()),
+            );
+            refresh(&add_ui, &add_state);
+        } else {
+            set_status(&add_ui, "Could not add selected tracks");
+        }
     });
     let settings_state = state.clone();
     let settings_window = window.clone();
@@ -379,6 +457,7 @@ fn install_css() {
     .track-list { background: transparent; }
     .track-row { padding: 8px 10px; border-radius: 8px; }
     .track-row:hover { background-color: alpha(#76a7a7, 0.06); }
+    .track-row.selected { background-color: alpha(#76a7a7, 0.30); }
     .row-title { font-weight: 600; font-size: 13px; }
     .row-artist { font-size: 11px; color: #8b99a0; }
     .row-time { font-size: 11px; color: #6f7d84; }
@@ -824,6 +903,23 @@ fn refresh(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         .call::<PlaylistListResult>("playlist.list", &EmptyParams {});
     if let Ok(playlists) = playlists {
         state.borrow_mut().playlists = playlists.playlists;
+        let names: Vec<String> = state
+            .borrow()
+            .playlists
+            .iter()
+            .map(|playlist| playlist.name.clone())
+            .collect();
+        let model: Vec<&str> = if names.is_empty() {
+            vec!["No playlists"]
+        } else {
+            names.iter().map(String::as_str).collect()
+        };
+        let list = gtk::StringList::new(&model);
+        ui.playlist_drop.set_model(Some(&list));
+        if state.borrow().selection_target.is_none() {
+            let first = state.borrow().playlists.first().map(|playlist| playlist.id);
+            state.borrow_mut().selection_target = first;
+        }
     }
     if let Ok(queue) = result {
         let tracks: Vec<Track> = queue.items.into_iter().map(|item| item.track).collect();
@@ -988,9 +1084,18 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         return;
     }
     ui.queue_count.set_text(&format!("{} tracks", tracks.len()));
+    let order: Vec<i64> = tracks.iter().map(|track| track.id).collect();
+    state.borrow_mut().selection_order = order;
+    ui.selection_label.set_text(&format!(
+        "Ctrl/Shift-click to select · {} selected",
+        state.borrow().selected.len()
+    ));
     for track in tracks {
         let row = gtk::ListBoxRow::new();
         row.add_css_class("track-row");
+        if state.borrow().selected.contains(&track.id) {
+            row.add_css_class("selected");
+        }
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
         text.set_hexpand(true);
@@ -1017,8 +1122,45 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         let click = gtk::GestureClick::new();
         let click_state = s.clone();
         let click_ui = u.clone();
-        click.connect_released(move |_, _, _, _| {
-            play_track(&click_ui, &click_state, track_id);
+        click.connect_released(move |gesture, _, _, _| {
+            let modifiers = gesture.current_event_state();
+            let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
+            let shift = modifiers.contains(gdk::ModifierType::SHIFT_MASK);
+            if shift {
+                let mut state = click_state.borrow_mut();
+                let order = state.selection_order.clone();
+                let anchor = state.selection_anchor.unwrap_or(track_id);
+                if let (Some(a), Some(b)) = (
+                    order.iter().position(|id| *id == anchor),
+                    order.iter().position(|id| *id == track_id),
+                ) {
+                    let (start, end) = if a <= b { (a, b) } else { (b, a) };
+                    for id in &order[start..=end] {
+                        state.selected.insert(*id);
+                    }
+                } else {
+                    state.selected.insert(track_id);
+                }
+                state.selection_anchor = Some(anchor);
+                drop(state);
+                render_list(&click_ui, &click_state);
+            } else if ctrl {
+                let mut state = click_state.borrow_mut();
+                if !state.selected.remove(&track_id) {
+                    state.selected.insert(track_id);
+                }
+                state.selection_anchor = Some(track_id);
+                drop(state);
+                render_list(&click_ui, &click_state);
+            } else {
+                {
+                    let mut state = click_state.borrow_mut();
+                    state.selected.clear();
+                    state.selected.insert(track_id);
+                    state.selection_anchor = Some(track_id);
+                }
+                play_track(&click_ui, &click_state, track_id);
+            }
         });
         row.add_controller(click);
         ui.queue_list.append(&row);

@@ -37,7 +37,7 @@ https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest
 You need both files if you want both apps:
 
 ```text
-Rigel-0.1.25.AppImage
+Rigel-0.1.26.AppImage
 Bellatrix-0.1.22.AppImage
 ```
 
@@ -58,7 +58,7 @@ files from the latest release. Put them in `~/Applications`.
 
 ```bash
 cd ~/Applications
-sha256sum -c Rigel-0.1.25.AppImage.sha256
+sha256sum -c Rigel-0.1.26.AppImage.sha256
 sha256sum -c Bellatrix-0.1.22.AppImage.sha256
 ```
 
@@ -67,14 +67,14 @@ Both commands should print `OK`.
 ### 3. Make them executable
 
 ```bash
-chmod +x ~/Applications/Rigel-0.1.25.AppImage
+chmod +x ~/Applications/Rigel-0.1.26.AppImage
 chmod +x ~/Applications/Bellatrix-0.1.22.AppImage
 ```
 
 ### 4. Run
 
 ```bash
-~/Applications/Rigel-0.1.25.AppImage
+~/Applications/Rigel-0.1.26.AppImage
 ~/Applications/Bellatrix-0.1.22.AppImage
 ```
 
@@ -94,7 +94,7 @@ For each app, for example Rigel:
 
 1. Open **Gearlever**.
 2. Choose **Add AppImage** / **Install**.
-3. Select `~/Applications/Rigel-0.1.25.AppImage`.
+3. Select `~/Applications/Rigel-0.1.26.AppImage`.
 4. Turn on integration when prompted.
 5. Repeat with `Bellatrix-0.1.22.AppImage`.
 
@@ -126,7 +126,7 @@ for verification.
 If an AppImage says it cannot mount, try:
 
 ```bash
-./Rigel-0.1.25.AppImage --appimage-extract-and-run
+./Rigel-0.1.26.AppImage --appimage-extract-and-run
 ```
 
 That extracts the AppImage to a temporary directory and runs it without FUSE.
