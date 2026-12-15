@@ -240,33 +240,97 @@ impl Bellatrix {
     }
 
     fn configure_style(&self, ctx: &egui::Context) {
-        let mut visuals = if theme::current().is_light() {
+        let palette = theme::current();
+        let mix = |from: Color32, to: Color32, amount: f32| -> Color32 {
+            let blend =
+                |a: u8, b: u8| (a as f32 * (1.0 - amount) + b as f32 * amount).round() as u8;
+            Color32::from_rgb(
+                blend(from.r(), to.r()),
+                blend(from.g(), to.g()),
+                blend(from.b(), to.b()),
+            )
+        };
+        let panel = rgb(palette.panel_rgb());
+        let base = rgb(palette.base_rgb());
+        let border = rgb(palette.rgb_hex(&palette.border));
+        let text = rgb(palette.text_rgb());
+        let accent = rgb(palette.accent_rgb());
+        let hover = mix(panel, text, 0.10);
+        let pressed = mix(panel, text, 0.20);
+        let field = mix(panel, base, 0.30);
+
+        let mut visuals = if palette.is_light() {
             egui::Visuals::light()
         } else {
             egui::Visuals::dark()
         };
-        visuals.panel_fill = rgb(theme::current().bg_rgb());
-        visuals.window_fill = rgb(theme::current().bg_rgb());
-        visuals.extreme_bg_color = rgb(theme::current().base_rgb());
-        visuals.faint_bg_color = rgb(theme::current().panel_rgb());
-        visuals.selection.bg_fill = rgb(theme::current().accent_rgb());
-        visuals.selection.stroke.color = rgb(theme::current().accent_fg_rgb());
-        visuals.hyperlink_color = rgb(theme::current().accent_rgb());
-        visuals.widgets.active.bg_fill = rgb(theme::current().accent_tint_rgb());
-        visuals.widgets.active.fg_stroke.color = rgb(theme::current().text_rgb());
-        visuals.widgets.hovered.bg_fill = rgb(theme::current().panel_rgb());
-        visuals.widgets.noninteractive.fg_stroke.color = rgb(theme::current().text_rgb());
-        visuals.widgets.noninteractive.bg_fill = rgb(theme::current().base_rgb());
-        visuals.widgets.inactive.bg_fill = rgb(theme::current().panel_rgb());
-        visuals.widgets.inactive.weak_bg_fill = rgb(theme::current().panel_rgb());
-        visuals.widgets.hovered.weak_bg_fill = rgb(theme::current().panel_rgb());
-        visuals.widgets.hovered.bg_fill = rgb(theme::current().panel_rgb());
-        visuals.widgets.active.weak_bg_fill = rgb(theme::current().accent_tint_rgb());
-        visuals.override_text_color = Some(rgb(theme::current().text_rgb()));
+        visuals.panel_fill = rgb(palette.bg_rgb());
+        visuals.window_fill = rgb(palette.bg_rgb());
+        visuals.extreme_bg_color = field;
+        visuals.code_bg_color = base;
+        visuals.faint_bg_color = panel;
+        visuals.window_stroke = egui::Stroke::new(1.0, border);
+        visuals.window_corner_radius = egui::CornerRadius::same(4);
+        visuals.menu_corner_radius = egui::CornerRadius::same(4);
+        visuals.selection.bg_fill = accent;
+        visuals.selection.stroke = egui::Stroke::new(1.0, rgb(palette.accent_fg_rgb()));
+        visuals.hyperlink_color = accent;
+        visuals.error_fg_color = rgb(palette.danger_rgb());
+        visuals.button_frame = true;
+        visuals.collapsing_header_frame = false;
+        visuals.striped = false;
+        visuals.slider_trailing_fill = true;
+        visuals.override_text_color = Some(text);
+
+        let radius = egui::CornerRadius::same(4);
+        visuals.widgets.noninteractive.bg_fill = panel;
+        visuals.widgets.noninteractive.weak_bg_fill = panel;
+        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, border);
+        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, text);
+        visuals.widgets.noninteractive.corner_radius = radius;
+        visuals.widgets.inactive.bg_fill = panel;
+        visuals.widgets.inactive.weak_bg_fill = panel;
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, border);
+        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, text);
+        visuals.widgets.inactive.corner_radius = radius;
+        visuals.widgets.hovered.bg_fill = hover;
+        visuals.widgets.hovered.weak_bg_fill = hover;
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, accent);
+        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, text);
+        visuals.widgets.hovered.corner_radius = radius;
+        visuals.widgets.active.bg_fill = pressed;
+        visuals.widgets.active.weak_bg_fill = pressed;
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, accent);
+        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, text);
+        visuals.widgets.active.corner_radius = radius;
+        visuals.widgets.open.bg_fill = hover;
+        visuals.widgets.open.weak_bg_fill = hover;
+        visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0, accent);
+        visuals.widgets.open.fg_stroke = egui::Stroke::new(1.0, text);
+        visuals.widgets.open.corner_radius = radius;
         ctx.set_visuals(visuals);
+
         let mut style = (*ctx.style()).clone();
         style.spacing.item_spacing = Vec2::new(8.0, 7.0);
         style.spacing.button_padding = Vec2::new(10.0, 6.0);
+        style.spacing.interact_size = Vec2::new(40.0, 32.0);
+        style.spacing.slider_width = 160.0;
+        style.spacing.slider_rail_height = 4.0;
+        style
+            .text_styles
+            .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Heading, egui::FontId::proportional(19.0));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Monospace, egui::FontId::monospace(12.0));
         ctx.set_style(style);
     }
 

@@ -65,6 +65,9 @@ impl Palette {
     pub fn danger_rgb(&self) -> (u8, u8, u8) {
         self.rgb(&self.danger)
     }
+    pub fn rgb_hex(&self, value: &str) -> (u8, u8, u8) {
+        self.rgb(value)
+    }
     pub fn is_light(&self) -> bool {
         let (r, g, b) = self.bg_rgb();
         0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32 > 128.0
