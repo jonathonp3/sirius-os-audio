@@ -811,11 +811,11 @@ fn refresh(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     if let Ok(player) = player {
         apply_player_state(ui, state, player);
     }
-    if let Ok(playlists) = state
+    let playlists = state
         .borrow()
         .client
-        .call::<PlaylistListResult>("playlist.list", &EmptyParams {})
-    {
+        .call::<PlaylistListResult>("playlist.list", &EmptyParams {});
+    if let Ok(playlists) = playlists {
         state.borrow_mut().playlists = playlists.playlists;
     }
     if let Ok(queue) = result {
