@@ -1,14 +1,199 @@
 # Sirius OS Audio
 
-Two local music apps on one shared Rust engine.
+Two local music desktop apps on one shared Rust engine.
 
 | App | UI | Best for |
 | --- | --- | --- |
-| **Rigel** | GTK4 + libadwaita | The player: transport, now playing, queue, media keys |
-| **Bellatrix** | Rust GUI (`egui`/`eframe`) | The library: browse, search, playlists, queue editing, visualizer |
+| **Rigel** | GTK4 + libadwaita | The player: transport, now playing, library, playlists, tray, MPRIS |
+| **Bellatrix** | Rust GUI (`egui`/`eframe`) | The library: browse, search, tags, playlists, duplicates, visualizer |
 
-**Status: pre-alpha.** The engine, daemon, shared client, Rigel GTK player
-and Bellatrix egui workspace are implemented as first shells.
+Rigel and Bellatrix share the same library database and the same playback
+daemon. Add music in one app and it is available in the other immediately.
+
+**Status:** working desktop release (0.1.x) under active daily-use testing.
+
+## Features
+
+- Local FLAC, AAC/M4A, MP3, Opus/WebM and Ogg playback
+- Gapless scheduling and optional crossfade
+- Multiple library roots
+- Search across title, artist, album and path
+- Playlists: create, rename, add, remove, reorder, export M3U8
+- Tag editing for common text fields and front cover
+- Duplicate detection with optional removal from the app and disk
+- Missing-track tracking, rescan and library reset
+- Shuffle playback without changing stored queue/playlist order
+- MPRIS metadata and artwork for desklets, media keys and remotes
+- System tray with Show, Hide to tray and Quit
+- Spectrum visualizer
+- Ant, Ant Light, Sweet and custom themes
+
+## Install the AppImage
+
+Download the latest release:
+
+https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest
+
+You need both files if you want both apps:
+
+```text
+Rigel-0.1.23.AppImage
+Bellatrix-0.1.21.AppImage
+```
+
+The same download → verify → run pattern works for either app, just like
+installing a HandBrake or other desktop AppImage.
+
+### 1. Download
+
+```bash
+mkdir -p ~/Applications
+cd ~/Applications
+```
+
+Download the two AppImages, their `.sha256` files and optionally their `.zsync`
+files from the latest release. Put them in `~/Applications`.
+
+### 2. Verify the download
+
+```bash
+cd ~/Applications
+sha256sum -c Rigel-0.1.23.AppImage.sha256
+sha256sum -c Bellatrix-0.1.21.AppImage.sha256
+```
+
+Both commands should print `OK`.
+
+### 3. Make them executable
+
+```bash
+chmod +x ~/Applications/Rigel-0.1.23.AppImage
+chmod +x ~/Applications/Bellatrix-0.1.21.AppImage
+```
+
+### 4. Run
+
+```bash
+~/Applications/Rigel-0.1.23.AppImage
+~/Applications/Bellatrix-0.1.21.AppImage
+```
+
+You can also double-click an AppImage in Files. If your desktop asks whether to
+trust or execute the file, allow it.
+
+On first launch the AppImage wrapper starts the shared `sirius-audio` daemon if
+it is not already running. The daemon is a separate process on purpose: both
+apps can be open at once and share playback, queue, library and playlists.
+
+## Integrate with Gearlever
+
+Gearlever is the recommended way to install and update the AppImages on GNOME.
+It creates the desktop entry and icon and tracks updates.
+
+For each app, for example Rigel:
+
+1. Open **Gearlever**.
+2. Choose **Add AppImage** / **Install**.
+3. Select `~/Applications/Rigel-0.1.23.AppImage`.
+4. Turn on integration when prompted.
+5. Repeat with `Bellatrix-0.1.21.AppImage`.
+
+After integration, Rigel and Bellatrix appear in the application grid like any
+other native app. This is the same integration flow used for other AppImages
+such as HandBrake.
+
+The AppImage includes the app's own icon and `.desktop` metadata, so Gearlever
+does not need any extra files from you.
+
+## Updating
+
+Option 1 — Gearlever:
+
+1. Quit the running app from the tray (**Quit**).
+2. Open Gearlever and update the app.
+3. Launch it again.
+
+Option 2 — manual replacement:
+
+1. Quit both apps from the tray.
+2. Download the new `Rigel-*.AppImage` / `Bellatrix-*.AppImage`.
+3. Replace the old file and mark it executable.
+
+The release also includes `.zsync` files. Tools that support zsync (including
+Gearlever) can use them to download only changed blocks. The `.sha256` file is
+for verification.
+
+If an AppImage says it cannot mount, try:
+
+```bash
+./Rigel-0.1.23.AppImage --appimage-extract-and-run
+```
+
+That extracts the AppImage to a temporary directory and runs it without FUSE.
+
+## Tray and background behavior
+
+- Closing the window **hides/minimizes the app to the system tray**.
+- Playback continues while the app is in the background.
+- Tray menu:
+  - **Show Rigel / Show Bellatrix** — restore the window
+  - **Hide … to tray** — run in the background
+  - **Quit …** — stop the app and its app-owned daemon
+- On GNOME, the **AppIndicator/KStatusNotifierItem** extension is required for
+  the tray icon and menu. The system tray protocol is the freedesktop
+  StatusNotifierItem standard.
+
+Because the daemon is shared, quitting one app while the other is still open
+leaves playback available to the remaining app. **Tray → Quit** stops the
+daemon started by that app so the AppImage can be replaced during an update.
+
+## Data and configuration
+
+```text
+~/.local/share/sirius-os-audio/library.db     library, queue, playlists, settings
+~/.local/share/sirius-os-audio/art/           extracted album art cache
+~/.config/sirius-audio/theme.json             optional custom theme
+$XDG_RUNTIME_DIR/sirius-audio.sock             daemon socket
+```
+
+Custom theme documentation: [docs/THEMES.md](docs/THEMES.md).
+
+Themes can be selected in Bellatrix's player controls or in Rigel's Settings.
+Custom themes are loaded from `~/.config/sirius-audio/theme.json` or a path in
+`SIRIUS_AUDIO_THEME`.
+
+## Library reset and missing files
+
+- **Rescan** rechecks configured roots and marks removed files as missing.
+- **Remove missing tracks** removes those entries from the app without deleting
+  files.
+- **Reset library** clears roots, tracks, queue entries and playlist entries
+  while leaving the audio files on disk untouched.
+
+Rigel and Bellatrix use the same database, so a reset or scan in one is visible
+in the other.
+
+## Build from source
+
+Requirements: Rust toolchain, GTK4, libadwaita, ALSA/PipeWire and the normal
+Rust build tools.
+
+```bash
+git clone https://github.com/jonathonp3/sirius-os-audio.git
+cd sirius-os-audio
+cargo build --release -p sirius-audio-engine -p rigel -p bellatrix
+```
+
+The local test binaries are:
+
+```bash
+./target/release/sirius-audio daemon
+./target/release/rigel
+./target/release/bellatrix
+```
+
+AppImage builds are produced by GitHub Actions from this repository. See
+[docs/PACKAGING.md](docs/PACKAGING.md) for the release rules.
 
 ## Architecture
 
@@ -18,19 +203,21 @@ Bellatrix (egui) ─┼── JSON-RPC over a Unix socket ── sirius-audio da
 sirius-audio CLI ─┘
 ```
 
-The engine is the only process that decodes audio, owns the output device,
-holds the library database, and advances the queue. The apps are clients. That
-means Rigel can play while Bellatrix edits the queue, and the CLI sees the same
-state.
+The daemon is the only process that decodes audio, owns the output device,
+holds the library database and advances the queue. The apps are clients. That
+is why Rigel can play while Bellatrix edits the queue and why both see the same
+data.
 
-## Scope
+## Known limitations
 
-Local files only. Scan, search, queue, play, playlists, export M3U8, spectrum
-visualizer. Nothing else in v1:
-
-No streaming, radio, podcasts, ripping, DSP, EQ, crossfade, plugins, sync,
-remote control, or smart playlists. Tag editing covers the common text fields
-and the front cover only.
+- Rigel tag editing is not implemented yet.
+- Rigel can add the current track to a playlist; multi-selection add and full
+  playlist editing are still Bellatrix-only.
+- Bellatrix M3U8 import is not implemented.
+- Bellatrix playlist move controls are still being checked; the daemon reorder
+  operation itself is implemented and tested.
+- Smart playlists, streaming, radio, podcasts, ripping, DSP/EQ and remote sync
+  are outside the current scope.
 
 ## Docs
 
@@ -42,20 +229,3 @@ and the front cover only.
 - [Development, commit and push rules](docs/DEVELOPMENT.md)
 - [AppImage packaging and release rules](docs/PACKAGING.md)
 - [Agent rules](AGENTS.md)
-
-## Planned layout
-
-```text
-crates/engine        sirius-audio daemon + library + CLI
-crates/protocol      shared JSON-RPC types
-crates/client        shared Rust JSON-RPC client
-apps/rigel           GTK4 player
-apps/bellatrix       egui library/queue/visualizer
-assets/              icons, desktop files, metainfo
-packaging/           AppImage scripts and metadata
-docs/                this documentation
-```
-
-The first implementation milestone is the engine with a null audio sink, a
-SQLite library, a queue, and the protocol. UI work starts after the contracts
-are stable.
