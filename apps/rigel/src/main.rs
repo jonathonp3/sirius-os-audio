@@ -347,7 +347,6 @@ fn build_ui(app: &adw::Application) {
         render_list(&button_ui, &button_state);
     });
     let target_state = state.clone();
-    let target_drop = playlist_drop.clone();
     playlist_drop.connect_selected_notify(move |drop| {
         let index = drop.selected() as usize;
         let id = target_state
