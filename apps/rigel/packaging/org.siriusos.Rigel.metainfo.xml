@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.29" date="2026-12-15">
+      <description><p>Remember window size and enforce a minimum window size.</p></description>
+    </release>
     <release version="0.1.28" date="2026-12-15">
       <description><p>Refresh playlist list immediately after creation and when opening the Playlists view.</p></description>
     </release>

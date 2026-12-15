@@ -126,6 +126,8 @@ struct Bellatrix {
     tray_show_pending: Arc<AtomicBool>,
     zoom: f32,
     theme_choice: String,
+    last_window_size: (i32, i32),
+    window_size_check: f64,
     confirm_reset: bool,
 }
 
@@ -181,6 +183,8 @@ impl Bellatrix {
             tray_show_pending: Arc::new(AtomicBool::new(false)),
             zoom: 1.0,
             theme_choice: sirius_audio_theme::current_name(),
+            last_window_size: load_window_size().unwrap_or((1280, 820)),
+            window_size_check: 0.0,
             confirm_reset: false,
         };
         let (tray_sender, tray_receiver) = std::sync::mpsc::channel();
@@ -2178,6 +2182,20 @@ impl eframe::App for Bellatrix {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
         ctx.set_zoom_factor(self.zoom);
+        let time = ctx.input(|input| input.time);
+        if time - self.window_size_check > 1.0 {
+            self.window_size_check = time;
+            let info = ctx.input(|input| input.viewport().clone());
+            if !info.maximized.unwrap_or(false) && !info.minimized.unwrap_or(false) {
+                if let Some(rect) = info.inner_rect {
+                    let size = (rect.width() as i32, rect.height() as i32);
+                    if size.0 >= 900 && size.1 >= 600 && size != self.last_window_size {
+                        self.last_window_size = size;
+                        save_window_size(size.0, size.1);
+                    }
+                }
+            }
+        }
         ctx.request_repaint_after(Duration::from_millis(50));
         self.ensure_texture(ctx);
         self.drain_events();
@@ -2353,13 +2371,50 @@ fn format_time(ms: i64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+fn window_config_path() -> PathBuf {
+    if let Ok(config) = std::env::var("XDG_CONFIG_HOME") {
+        return PathBuf::from(config).join("sirius-audio/bellatrix-window.json");
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home).join(".config/sirius-audio/bellatrix-window.json");
+    }
+    PathBuf::from("bellatrix-window.json")
+}
+
+fn load_window_size() -> Option<(i32, i32)> {
+    let content = std::fs::read_to_string(window_config_path()).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&content).ok()?;
+    let width = value.get("width").and_then(serde_json::Value::as_i64)? as i32;
+    let height = value.get("height").and_then(serde_json::Value::as_i64)? as i32;
+    if width >= 900 && height >= 600 {
+        Some((width, height))
+    } else {
+        None
+    }
+}
+
+fn save_window_size(width: i32, height: i32) {
+    let path = window_config_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let value = serde_json::json!({ "width": width, "height": height });
+    let _ = std::fs::write(
+        path,
+        serde_json::to_string_pretty(&value).unwrap_or_default(),
+    );
+}
+
 fn main() -> eframe::Result<()> {
     if std::env::args().any(|arg| arg == "--version") {
         println!("bellatrix {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    let (width, height) = load_window_size().unwrap_or((1280, 820));
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 820.0]),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([width as f32, height as f32])
+            .with_min_inner_size([900.0, 600.0]),
         ..Default::default()
     };
     eframe::run_native(

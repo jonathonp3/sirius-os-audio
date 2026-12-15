@@ -116,13 +116,15 @@ fn build_ui(app: &adw::Application) {
         art_id: None,
     }));
 
+    let (window_width, window_height) = load_window_size().unwrap_or((1080, 760));
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Rigel")
-        .default_width(1080)
-        .default_height(760)
+        .default_width(window_width)
+        .default_height(window_height)
         .resizable(true)
         .build();
+    window.set_size_request(900, 600);
     let escape = gtk::EventControllerKey::new();
     let escape_window = window.clone();
     escape.connect_key_pressed(move |_, key, _, _| {
@@ -308,6 +310,20 @@ fn build_ui(app: &adw::Application) {
     glib::timeout_add_local(Duration::from_millis(200), move || {
         let compact = responsive_window.width() > 0 && responsive_window.width() < 840;
         responsive_queue.set_visible(!compact);
+        ControlFlow::Continue
+    });
+
+    let saved_size = Rc::new(RefCell::new(Some((window_width, window_height))));
+    let size_window = window.clone();
+    glib::timeout_add_local(Duration::from_millis(500), move || {
+        if size_window.is_maximized() || size_window.is_fullscreen() {
+            return ControlFlow::Continue;
+        }
+        let size = (size_window.width(), size_window.height());
+        if size.0 >= 900 && size.1 >= 600 && *saved_size.borrow() != Some(size) {
+            *saved_size.borrow_mut() = Some(size);
+            save_window_size(size.0, size.1);
+        }
         ControlFlow::Continue
     });
 
@@ -836,6 +852,40 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
     content.append(&status);
     window.set_child(Some(&content));
     window.present();
+}
+
+fn window_config_path() -> PathBuf {
+    if let Ok(config) = std::env::var("XDG_CONFIG_HOME") {
+        return PathBuf::from(config).join("sirius-audio/rigel-window.json");
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home).join(".config/sirius-audio/rigel-window.json");
+    }
+    PathBuf::from("rigel-window.json")
+}
+
+fn load_window_size() -> Option<(i32, i32)> {
+    let content = std::fs::read_to_string(window_config_path()).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&content).ok()?;
+    let width = value.get("width").and_then(serde_json::Value::as_i64)? as i32;
+    let height = value.get("height").and_then(serde_json::Value::as_i64)? as i32;
+    if width >= 900 && height >= 600 {
+        Some((width, height))
+    } else {
+        None
+    }
+}
+
+fn save_window_size(width: i32, height: i32) {
+    let path = window_config_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let value = serde_json::json!({ "width": width, "height": height });
+    let _ = std::fs::write(
+        path,
+        serde_json::to_string_pretty(&value).unwrap_or_default(),
+    );
 }
 
 fn show_error(message: &str) {
