@@ -106,7 +106,9 @@ Cache:
   cover.
 - There is no album grid and no now-playing side panel in the GTK release.
 - The visualizer is a 64px-high drawing area in the sidebar; bars use the
-  active theme accent and redraw from `visualizer.bands` events.
+  active theme accent and redraw from `visualizer.bands` events. Bars are
+  peak-normalized per frame with a square-root curve so quiet bands stay
+  visible.
 ## Acceptance checks
 
 Manual, outside the agent sandbox:

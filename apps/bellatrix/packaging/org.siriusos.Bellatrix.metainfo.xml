@@ -18,6 +18,9 @@
     <category>Music</category>
   </categories>
   <releases>
+    <release version="0.2.3" date="2026-12-16">
+      <description><p>Peak-normalize spectrum bars with a square-root curve for stronger visual movement.</p></description>
+    </release>
     <release version="0.2.2" date="2026-12-16">
       <description><p>Restore the spectrum visualizer and fix stretched player artwork and the vertical play-button highlight.</p></description>
     </release>

@@ -296,17 +296,16 @@ fn build_ui(app: &adw::Application) {
                 0.95,
             );
             let count = bands.len();
+            let heights = visualizer_heights(&bands, height as f64);
             let gap = 2.0;
             let bar_width =
                 ((width as f64 - gap * (count.saturating_sub(1)) as f64) / count as f64).max(1.0);
-            for (index, band) in bands.iter().enumerate() {
-                let level = (*band as f64).clamp(0.0, 1.0);
-                let bar_height = ((height as f64 - 4.0) * level).max(1.0);
+            for (index, bar_height) in heights.iter().enumerate() {
                 cr.rectangle(
                     index as f64 * (bar_width + gap),
-                    height as f64 - 2.0 - bar_height,
+                    height as f64 - 2.0 - *bar_height,
                     bar_width,
-                    bar_height,
+                    *bar_height,
                 );
             }
             let _ = cr.fill();
@@ -601,6 +600,21 @@ fn build_ui(app: &adw::Application) {
         &VisualizerSubscribeParams { bands: Some(48) },
     );
     window.present();
+}
+
+fn visualizer_heights(bands: &[f32], height: f64) -> Vec<f64> {
+    let peak = bands
+        .iter()
+        .copied()
+        .fold(0.0_f32, f32::max)
+        .max(0.02) as f64;
+    bands
+        .iter()
+        .map(|band| {
+            let level = ((*band as f64) / peak).clamp(0.0, 1.0).sqrt();
+            ((height - 4.0) * level).max(1.0)
+        })
+        .collect()
 }
 
 fn install_css() {
@@ -2826,4 +2840,18 @@ fn wire_events(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, events: Receiver<Event>)
         }
         ControlFlow::Continue
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visualizer_peak_normalizes_quiet_bands() {
+        let heights = visualizer_heights(&[0.4, 0.1, 0.0], 64.0);
+        assert_eq!(heights.len(), 3);
+        assert!((heights[0] - 60.0).abs() < 0.01);
+        assert!((heights[1] - 30.0).abs() < 0.01);
+        assert_eq!(heights[2], 1.0);
+    }
 }
