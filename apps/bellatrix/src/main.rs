@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::Receiver;
@@ -68,6 +68,7 @@ struct State {
     seeking: bool,
     seek_grace: u8,
     art_id: Option<String>,
+    art_cache: HashMap<String, Option<PathBuf>>,
 }
 
 struct Ui {
@@ -167,6 +168,7 @@ fn build_ui(app: &adw::Application) {
         seeking: false,
         seek_grace: 0,
         art_id: None,
+        art_cache: HashMap::new(),
     };
     recompute_visible(&mut initial);
     let state = Rc::new(RefCell::new(initial));
@@ -342,9 +344,9 @@ fn build_ui(app: &adw::Application) {
     stack.add_named(&queue_page, Some("queue"));
 
     let art = gtk::Picture::new();
-    art.set_size_request(64, 64);
+    art.set_size_request(112, 112);
     art.set_content_fit(gtk::ContentFit::Cover);
-    art.set_can_shrink(false);
+    art.set_can_shrink(true);
     art.add_css_class("album-art");
     let title = gtk::Label::new(Some("Nothing playing"));
     title.set_xalign(0.0);
@@ -512,6 +514,7 @@ fn install_css() {
     .row-meta { font-size: 11px; color: #8b99a0; }
     .row-time { font-size: 11px; color: #6f7d84; font-feature-settings: "tnum"; }
     .album-art { border-radius: 9px; background-color: #273338; }
+    .row-art { border-radius: 5px; background-color: #273338; }
     .player-bar { background-color: #222e32; border-top: 1px solid #344248; padding: 10px 16px; }
     .now-title { font-weight: 700; font-size: 14px; }
     .now-subtitle { font-size: 12px; color: #aeb5bd; }
@@ -607,6 +610,9 @@ fn recompute_visible(state: &mut State) {
 fn library_header_row() -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     row.add_css_class("column-header");
+    let art = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    art.set_size_request(40, -1);
+    row.append(&art);
     let title = gtk::Label::new(Some("Title / Artist"));
     title.set_hexpand(true);
     title.set_xalign(0.0);
@@ -631,10 +637,23 @@ fn meta_label(text: &str, width: i32) -> gtk::Label {
     label
 }
 
-fn track_row(track: &Track) -> gtk::ListBoxRow {
+fn art_picture(art: Option<&std::path::Path>) -> gtk::Picture {
+    let picture = gtk::Picture::new();
+    picture.set_size_request(40, 40);
+    picture.set_content_fit(gtk::ContentFit::Cover);
+    picture.set_can_shrink(true);
+    picture.add_css_class("row-art");
+    if let Some(art) = art {
+        picture.set_filename(Some(art));
+    }
+    picture
+}
+
+fn track_row(track: &Track, art: Option<&std::path::Path>) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();
     row.add_css_class("track-row");
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    line.append(&art_picture(art));
     let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
     text.set_hexpand(true);
     let title = gtk::Label::new(Some(track.title.as_deref().unwrap_or("Untitled")));
@@ -683,7 +702,8 @@ fn render_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         ui.library_list.append(&row);
     }
     for track in tracks {
-        let row = track_row(&track);
+        let art = track_art(state, &track);
+        let row = track_row(&track, art.as_deref());
         let click = gtk::GestureClick::new();
         click.set_button(gdk::BUTTON_PRIMARY);
         let s = state.clone();
@@ -902,6 +922,8 @@ fn playlist_row(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, entry: &PlaylistEntry) 
     let row = gtk::ListBoxRow::new();
     row.add_css_class("track-row");
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let art = track_art(state, &entry.track);
+    line.append(&art_picture(art.as_deref()));
     let play = gtk::Button::from_icon_name("media-playback-start-symbolic");
     play.add_css_class("transport");
     let s = state.clone();
@@ -967,7 +989,8 @@ fn refresh_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     state.borrow_mut().queue = queue.items.clone();
     clear_list(&ui.queue_list);
     for item in queue.items {
-        let row = track_row(&item.track);
+        let art = track_art(state, &item.track);
+        let row = track_row(&item.track, art.as_deref());
         let s = state.clone();
         let u = ui.clone();
         let id = item.track.id;
@@ -1044,30 +1067,39 @@ fn update_position(ui: &Rc<Ui>, position_ms: i64, duration_ms: i64) {
     ui.remaining.set_text(&format_time((duration_ms - position_ms).max(0)));
 }
 
+fn track_art(state: &Rc<RefCell<State>>, track: &Track) -> Option<PathBuf> {
+    let art_id = track.art_id.clone()?;
+    if let Some(cached) = state.borrow().art_cache.get(&art_id) {
+        return cached.clone();
+    }
+    let client = state.borrow().client.clone();
+    let path = client
+        .call::<ArtResult>(
+            "library.art",
+            &ArtParams {
+                track_id: Some(track.id),
+                album_id: None,
+                size: None,
+            },
+        )
+        .ok()
+        .and_then(|art| art.path)
+        .map(PathBuf::from);
+    state.borrow_mut().art_cache.insert(art_id, path.clone());
+    path
+}
+
 fn load_art(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track: Option<&Track>) {
     let Some(track) = track else {
         state.borrow_mut().art_id = None;
         ui.art.set_filename(None::<&std::path::Path>);
         return;
     };
-    if state.borrow().art_id == track.art_id {
-        return;
-    }
     state.borrow_mut().art_id = track.art_id.clone();
-    let result = state.borrow().client.call::<ArtResult>(
-        "library.art",
-        &ArtParams {
-            track_id: Some(track.id),
-            album_id: None,
-            size: None,
-        },
-    );
-    if let Ok(art) = result {
-        if let Some(path) = art.path {
-            ui.art.set_filename(Some(&PathBuf::from(path)));
-        } else {
-            ui.art.set_filename(None::<&std::path::Path>);
-        }
+    if let Some(path) = track_art(state, track) {
+        ui.art.set_filename(Some(&path));
+    } else {
+        ui.art.set_filename(None::<&std::path::Path>);
     }
 }
 
