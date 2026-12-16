@@ -355,7 +355,7 @@ fn build_ui(app: &adw::Application) {
     stack.add_named(&queue_page, Some("queue"));
 
     let art = gtk::Picture::new();
-    art.set_size_request(112, 112);
+    art.set_size_request(80, 80);
     art.set_content_fit(gtk::ContentFit::Cover);
     art.set_can_shrink(true);
     art.add_css_class("album-art");
@@ -527,7 +527,7 @@ fn install_css() {
     .row-time { font-size: 11px; color: #6f7d84; font-feature-settings: "tnum"; }
     .album-art { border-radius: 9px; background-color: #273338; }
     .row-art { border-radius: 5px; background-color: #273338; }
-    .player-bar { background-color: #222e32; border-top: 1px solid #344248; padding: 10px 16px; }
+    .player-bar { background-color: #222e32; border-top: 1px solid #344248; padding: 2px 16px; }
     .now-title { font-weight: 700; font-size: 14px; }
     .now-subtitle { font-size: 12px; color: #aeb5bd; }
     .now-album { font-size: 11px; color: #8b99a0; }
