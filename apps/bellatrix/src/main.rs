@@ -13,8 +13,9 @@ use adw::prelude::*;
 
 use sirius_audio_client::Client;
 use sirius_audio_protocol::library::{
-    AddRootParams, ArtParams, ArtResult, Cover, DeleteTracksParams, DeleteTracksResult,
-    DuplicatesResult, LibraryRootsResult, TagFields, UpdateTagsParams, UpdateTagsResult,
+    AddRootParams, ArtParams, ArtResult, CleanupParams, CleanupResult, Cover,
+    DeleteTracksParams, DeleteTracksResult, DuplicatesResult, LibraryRootsResult, TagFields,
+    UpdateTagsParams, UpdateTagsResult,
 };
 use sirius_audio_protocol::methods::{ScanParams, SearchParams, SearchResult, Track};
 use sirius_audio_protocol::player::{
@@ -24,11 +25,12 @@ use sirius_audio_protocol::player::{
 };
 use sirius_audio_protocol::playlist::{
     PlaylistAddParams, PlaylistCreateParams, PlaylistCreateResult, PlaylistDeleteParams,
-    PlaylistEntry, PlaylistGetParams, PlaylistGetResult, PlaylistListResult, PlaylistRemoveParams,
-    PlaylistRenameParams, PlaylistSummary,
+    PlaylistEntry, PlaylistExportParams, PlaylistExportResult, PlaylistGetParams,
+    PlaylistGetResult, PlaylistListResult, PlaylistRemoveParams, PlaylistRenameParams,
+    PlaylistReorderParams, PlaylistSummary,
 };
 use sirius_audio_protocol::queue::{
-    QueueAddParams, QueueClearParams, QueueGetResult, QueueItem,
+    QueueAddParams, QueueClearParams, QueueGetResult, QueueItem, QueueSetShuffleParams,
 };
 use sirius_audio_protocol::visualizer::{VisualizerSubscribeParams, VisualizerSubscribeResult};
 use sirius_audio_protocol::{EmptyParams, Event};
@@ -80,6 +82,7 @@ struct State {
     art_id: Option<String>,
     art_cache: HashMap<String, Option<PathBuf>>,
     device: String,
+    shuffle: bool,
 }
 
 struct Ui {
@@ -113,6 +116,7 @@ struct Ui {
     elapsed: gtk::Label,
     remaining: gtk::Label,
     volume: gtk::Scale,
+    shuffle_button: gtk::ToggleButton,
     visualizer: gtk::DrawingArea,
     visualizer_bands: Rc<RefCell<Vec<f32>>>,
     status: gtk::Label,
@@ -183,6 +187,7 @@ fn build_ui(app: &adw::Application) {
         art_id: None,
         art_cache: HashMap::new(),
         device: String::new(),
+        shuffle: false,
     };
     recompute_visible(&mut initial);
     let state = Rc::new(RefCell::new(initial));
@@ -195,6 +200,33 @@ fn build_ui(app: &adw::Application) {
         .default_height(820)
         .build();
     window.set_size_request(1060, 680);
+
+    let (tray_sender, tray_receiver) = std::sync::mpsc::channel();
+    let tray_ready =
+        sirius_audio_tray::spawn("sirius-audio-bellatrix", "Bellatrix", "org.siriusos.Bellatrix", tray_sender);
+    if tray_ready {
+        let hide_window = window.clone();
+        window.connect_close_request(move |_| {
+            hide_window.set_visible(false);
+            glib::Propagation::Stop
+        });
+    }
+    let tray_window = window.clone();
+    let tray_client = client.clone();
+    glib::timeout_add_local(Duration::from_millis(100), move || {
+        while let Ok(action) = tray_receiver.try_recv() {
+            match action {
+                sirius_audio_tray::Action::Show => tray_window.present(),
+                sirius_audio_tray::Action::Hide => tray_window.set_visible(false),
+                sirius_audio_tray::Action::Quit => {
+                    let _: Result<serde_json::Value, _> =
+                        tray_client.call_value("system.shutdown", serde_json::json!({}));
+                    std::process::exit(0);
+                }
+            }
+        }
+        ControlFlow::Continue
+    });
 
     let header = adw::HeaderBar::new();
     let title = adw::WindowTitle::new("Bellatrix", "Sirius Audio library");
@@ -361,11 +393,13 @@ fn build_ui(app: &adw::Application) {
     playlist_count.set_xalign(0.0);
     playlist_count.add_css_class("dim");
     let play_playlist = gtk::Button::with_label("Play all");
+    let export_playlist = gtk::Button::with_label("Export M3U8");
     let rename_playlist = gtk::Button::with_label("Rename");
     let delete_playlist = gtk::Button::with_label("Delete");
     delete_playlist.add_css_class("destructive-action");
     let playlist_actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     playlist_actions.append(&play_playlist);
+    playlist_actions.append(&export_playlist);
     playlist_actions.append(&rename_playlist);
     playlist_actions.append(&delete_playlist);
     playlist_page.append(&playlist_title);
@@ -432,12 +466,18 @@ fn build_ui(app: &adw::Application) {
     let play_button = gtk::Button::from_icon_name("media-playback-start-symbolic");
     play_button.add_css_class("play-button");
     let next = gtk::Button::from_icon_name("media-skip-forward-symbolic");
+    let shuffle_button = gtk::ToggleButton::builder()
+        .icon_name("media-playlist-shuffle-symbolic")
+        .tooltip_text("Shuffle playback")
+        .build();
     let transport = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     transport.append(&previous);
     transport.append(&play_button);
     transport.append(&next);
+    transport.append(&shuffle_button);
     previous.add_css_class("transport");
     next.add_css_class("transport");
+    shuffle_button.add_css_class("transport");
 
     let progress = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 1.0);
     progress.set_draw_value(false);
@@ -515,6 +555,7 @@ fn build_ui(app: &adw::Application) {
         elapsed,
         remaining,
         volume,
+        shuffle_button: shuffle_button.clone(),
         visualizer,
         visualizer_bands,
         status,
@@ -526,11 +567,12 @@ fn build_ui(app: &adw::Application) {
         &ui,
         &state,
         &play_playlist,
+        &export_playlist,
         &rename_playlist,
         &delete_playlist,
     );
     wire_queue(&ui, &state, &clear_queue);
-    wire_player(&ui, &state, &previous, &next, &play_button);
+    wire_player(&ui, &state, &previous, &next, &play_button, &shuffle_button);
     wire_sidebar(
         &ui,
         &state,
@@ -981,15 +1023,23 @@ fn refresh_playlist_page(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             ui.playlist_count
                 .set_text(&format!("{count} track{}", if count == 1 { "" } else { "s" }));
             clear_list(&ui.playlist_entries_list);
-            for entry in playlist.entries {
-                ui.playlist_entries_list.append(&playlist_row(ui, state, &entry));
+            let total = playlist.entries.len();
+            for (index, entry) in playlist.entries.iter().enumerate() {
+                ui.playlist_entries_list
+                    .append(&playlist_row(ui, state, entry, index, total));
             }
         }
         Err(error) => set_status(ui, &format!("Could not load playlist: {error}")),
     }
 }
 
-fn playlist_row(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, entry: &PlaylistEntry) -> gtk::ListBoxRow {
+fn playlist_row(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    entry: &PlaylistEntry,
+    index: usize,
+    total: usize,
+) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();
     row.add_css_class("track-row");
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -1030,6 +1080,24 @@ fn playlist_row(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, entry: &PlaylistEntry) 
     text.append(&artist);
     line.append(&text);
     line.append(&meta_label(&format_time(entry.track.duration_ms), 6));
+    let up = gtk::Button::with_label("↑");
+    up.set_tooltip_text(Some("Move up"));
+    up.set_sensitive(index > 0);
+    let down = gtk::Button::with_label("↓");
+    down.set_tooltip_text(Some("Move down"));
+    down.set_sensitive(index + 1 < total);
+    {
+        let s = state.clone();
+        let u = ui.clone();
+        up.connect_clicked(move |_| move_playlist_entry(&u, &s, index, -1));
+    }
+    {
+        let s = state.clone();
+        let u = ui.clone();
+        down.connect_clicked(move |_| move_playlist_entry(&u, &s, index, 1));
+    }
+    line.append(&up);
+    line.append(&down);
     let remove = gtk::Button::with_label("Remove");
     let s = state.clone();
     let u = ui.clone();
@@ -1057,6 +1125,8 @@ fn refresh_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let Ok(queue) = client.call::<QueueGetResult>("queue.get", &EmptyParams {}) else {
         return;
     };
+    state.borrow_mut().shuffle = queue.shuffle;
+    ui.shuffle_button.set_active(queue.shuffle);
     state.borrow_mut().queue = queue.items.clone();
     clear_list(&ui.queue_list);
     for item in queue.items {
@@ -1218,6 +1288,158 @@ fn play_tracks(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_ids: Vec<i64>) {
     );
     refresh_player(ui, state);
     refresh_queue(ui, state);
+}
+
+fn move_playlist_entry(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, index: usize, delta: isize) {
+    let Some(playlist_id) = state.borrow().selected_playlist else {
+        return;
+    };
+    let mut entry_ids: Vec<i64> = state
+        .borrow()
+        .playlist_entries
+        .iter()
+        .map(|entry| entry.entry_id)
+        .collect();
+    let target = index as isize + delta;
+    if target < 0 || target as usize >= entry_ids.len() {
+        return;
+    }
+    entry_ids.swap(index, target as usize);
+    let client = state.borrow().client.clone();
+    let result = client.call::<serde_json::Value>(
+        "playlist.reorder",
+        &PlaylistReorderParams {
+            id: playlist_id,
+            entry_ids,
+        },
+    );
+    if result.is_ok() {
+        refresh_playlist_page(ui, state);
+        refresh_playlists(ui, state);
+    } else {
+        set_status(ui, "Could not reorder playlist");
+    }
+}
+
+fn export_playlist_file(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let Some(id) = state.borrow().selected_playlist else {
+        set_status(ui, "Select a playlist first");
+        return;
+    };
+    let name = state.borrow().playlist_name.clone();
+    let chooser = gtk::FileDialog::new();
+    chooser.set_title("Export playlist");
+    chooser.set_modal(true);
+    chooser.set_initial_name(Some(&format!(
+        "{}.m3u8",
+        name.replace('/', "-").trim()
+    )));
+    let u = ui.clone();
+    let s = state.clone();
+    let parent = ui.window.clone();
+    chooser.save(
+        Some(&parent),
+        gtk::gio::Cancellable::NONE,
+        move |result| {
+            let Ok(file) = result else {
+                return;
+            };
+            let Some(path) = file.path() else {
+                return;
+            };
+            let client = s.borrow().client.clone();
+            let result = client.call::<PlaylistExportResult>(
+                "playlist.export",
+                &PlaylistExportParams {
+                    id,
+                    path: path.to_string_lossy().to_string(),
+                    format: Some("m3u8".into()),
+                    relative: Some(true),
+                    force: Some(true),
+                    missing: Some("fail".into()),
+                },
+            );
+            match result {
+                Ok(result) => set_status(
+                    &u,
+                    &format!("Exported {} track(s) to {}", result.count, result.path),
+                ),
+                Err(error) => set_status(&u, &format!("Export failed: {error}")),
+            }
+        },
+    );
+}
+
+fn remove_missing_tracks(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let client = state.borrow().client.clone();
+    match client.call::<CleanupResult>("library.remove_missing", &CleanupParams {}) {
+        Ok(result) => {
+            set_status(ui, &format!("Removed {} missing track(s)", result.removed));
+            refresh_library(ui, state);
+            refresh_playlists(ui, state);
+            refresh_queue(ui, state);
+            refresh_playlist_page(ui, state);
+        }
+        Err(error) => set_status(ui, &format!("Could not remove missing tracks: {error}")),
+    }
+}
+
+fn reset_library_dialog(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, parent: &gtk::Window) {
+    let dialog = gtk::Window::builder()
+        .title("Reset library")
+        .transient_for(parent)
+        .modal(true)
+        .default_width(420)
+        .build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    content.set_margin_top(18);
+    content.set_margin_bottom(18);
+    content.set_margin_start(18);
+    content.set_margin_end(18);
+    let label = gtk::Label::new(Some(
+        "Reset the library, queue and playlist entries? Audio files on disk are not deleted.",
+    ));
+    label.set_wrap(true);
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    buttons.set_halign(gtk::Align::End);
+    let cancel = gtk::Button::with_label("Cancel");
+    let reset = gtk::Button::with_label("Reset library");
+    reset.add_css_class("destructive-action");
+    buttons.append(&cancel);
+    buttons.append(&reset);
+    content.append(&label);
+    content.append(&buttons);
+    dialog.set_child(Some(&content));
+    let d = dialog.clone();
+    cancel.connect_clicked(move |_| d.close());
+    let u = ui.clone();
+    let s = state.clone();
+    let d = dialog.clone();
+    reset.connect_clicked(move |_| {
+        let client = s.borrow().client.clone();
+        if client
+            .call::<CleanupResult>("library.reset", &EmptyParams {})
+            .is_ok()
+        {
+            {
+                let mut st = s.borrow_mut();
+                st.selected.clear();
+                st.selection_anchor = None;
+                st.selection_focus = None;
+                st.selected_playlist = None;
+            }
+            d.close();
+            refresh_library(&u, &s);
+            refresh_playlists(&u, &s);
+            refresh_queue(&u, &s);
+            refresh_playlist_page(&u, &s);
+            choose_view(&u, &s, View::Library);
+            set_status(&u, "Library reset");
+        } else {
+            set_status(&u, "Could not reset library");
+        }
+    });
+    dialog.present();
 }
 
 fn add_folder(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, parent: &adw::ApplicationWindow) {
@@ -1434,6 +1656,27 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     }
     content.append(&crossfade_scale);
     content.append(&crossfade_label);
+
+    let library_heading = gtk::Label::new(Some("LIBRARY"));
+    library_heading.set_xalign(0.0);
+    library_heading.add_css_class("section-title");
+    content.append(&library_heading);
+    let remove_missing = gtk::Button::with_label("Remove missing tracks");
+    let reset_library = gtk::Button::with_label("Reset library");
+    reset_library.add_css_class("destructive-action");
+    content.append(&remove_missing);
+    content.append(&reset_library);
+    {
+        let u = ui.clone();
+        let s = state.clone();
+        remove_missing.connect_clicked(move |_| remove_missing_tracks(&u, &s));
+    }
+    {
+        let u = ui.clone();
+        let s = state.clone();
+        let parent = window.clone();
+        reset_library.connect_clicked(move |_| reset_library_dialog(&u, &s, &parent));
+    }
 
     let close = gtk::Button::with_label("Close");
     close.set_halign(gtk::Align::End);
@@ -2311,6 +2554,7 @@ fn wire_playlists(
     ui: &Rc<Ui>,
     state: &Rc<RefCell<State>>,
     play_playlist: &gtk::Button,
+    export_playlist: &gtk::Button,
     rename_playlist: &gtk::Button,
     delete_playlist: &gtk::Button,
 ) {
@@ -2334,6 +2578,9 @@ fn wire_playlists(
             play_tracks(&u, &s, ids);
         }
     });
+    let u = ui.clone();
+    let s = state.clone();
+    export_playlist.connect_clicked(move |_| export_playlist_file(&u, &s));
     let u = ui.clone();
     let s = state.clone();
     rename_playlist.connect_clicked(move |_| rename_playlist_dialog(&u, &s));
@@ -2429,6 +2676,7 @@ fn wire_player(
     previous: &gtk::Button,
     next: &gtk::Button,
     play_button: &gtk::Button,
+    shuffle_button: &gtk::ToggleButton,
 ) {
     let u = ui.clone();
     let s = state.clone();
@@ -2458,6 +2706,19 @@ fn wire_player(
         let client = s.borrow().client.clone();
         let _: Result<serde_json::Value, _> = client.call("player.next", &EmptyParams {});
         refresh_player(&u, &s);
+    });
+    let s = state.clone();
+    shuffle_button.connect_toggled(move |button| {
+        let enabled = button.is_active();
+        if s.borrow().shuffle == enabled {
+            return;
+        }
+        s.borrow_mut().shuffle = enabled;
+        let client = s.borrow().client.clone();
+        let _: Result<serde_json::Value, _> = client.call(
+            "queue.set_shuffle",
+            &QueueSetShuffleParams { enabled },
+        );
     });
     let u = ui.clone();
     let s = state.clone();

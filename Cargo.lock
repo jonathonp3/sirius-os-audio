@@ -186,6 +186,7 @@ dependencies = [
  "sirius-audio-client",
  "sirius-audio-protocol",
  "sirius-audio-theme",
+ "sirius-audio-tray",
 ]
 
 [[package]]
