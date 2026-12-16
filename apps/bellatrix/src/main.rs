@@ -13,7 +13,8 @@ use adw::prelude::*;
 
 use sirius_audio_client::Client;
 use sirius_audio_protocol::library::{
-    AddRootParams, ArtParams, ArtResult, LibraryRootsResult,
+    AddRootParams, ArtParams, ArtResult, Cover, DeleteTracksParams, DeleteTracksResult,
+    DuplicatesResult, LibraryRootsResult, TagFields, UpdateTagsParams, UpdateTagsResult,
 };
 use sirius_audio_protocol::methods::{ScanParams, SearchParams, SearchResult, Track};
 use sirius_audio_protocol::player::{
@@ -38,6 +39,12 @@ enum View {
     Library,
     Queue,
     Playlist,
+}
+
+enum CoverEdit {
+    Keep,
+    Remove,
+    Set(String),
 }
 
 struct State {
@@ -219,8 +226,10 @@ fn build_ui(app: &adw::Application) {
     sidebar.append(&playlist_scroll);
     let add_folder_button = gtk::Button::with_label("Add music folder");
     let rescan_button = gtk::Button::with_label("Rescan library");
+    let duplicates_button = gtk::Button::with_label("Duplicates");
     sidebar.append(&add_folder_button);
     sidebar.append(&rescan_button);
+    sidebar.append(&duplicates_button);
     let status = gtk::Label::new(Some("Connected to Sirius Audio"));
     status.set_xalign(0.0);
     status.set_wrap(true);
@@ -258,11 +267,13 @@ fn build_ui(app: &adw::Application) {
     selection_label.add_css_class("dim");
     let select_all = gtk::Button::with_label("Select visible");
     let clear_selection = gtk::Button::with_label("Clear");
+    let edit_tags = gtk::Button::with_label("Edit tags");
     let selection_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     selection_row.append(&result_label);
     selection_row.append(&selection_label);
     selection_row.append(&select_all);
     selection_row.append(&clear_selection);
+    selection_row.append(&edit_tags);
     library_page.append(&selection_row);
 
     let playlist_drop = gtk::DropDown::from_strings(&["No playlists"]);
@@ -457,7 +468,7 @@ fn build_ui(app: &adw::Application) {
     });
 
     wire_navigation(&ui, &state);
-    wire_library(&ui, &state, &select_all, &clear_selection);
+    wire_library(&ui, &state, &select_all, &clear_selection, &edit_tags);
     wire_playlists(
         &ui,
         &state,
@@ -475,6 +486,7 @@ fn build_ui(app: &adw::Application) {
         &add_folder_button,
         &rescan_button,
         &create_playlist_button,
+        &duplicates_button,
     );
     wire_events(
         &ui,
@@ -1215,6 +1227,497 @@ fn rescan_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     set_status(ui, &format!("Rescanning {count} folder(s)"));
 }
 
+fn open_tag_editor(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let ids = {
+        let st = state.borrow();
+        selected_visible(&st.visible, &st.selected)
+    };
+    if ids.is_empty() {
+        set_status(ui, "Select tracks before editing tags");
+        return;
+    }
+    let id_set: HashSet<i64> = ids.iter().copied().collect();
+    let tracks: Vec<Track> = {
+        let st = state.borrow();
+        st.library
+            .iter()
+            .filter(|track| id_set.contains(&track.id))
+            .cloned()
+            .collect()
+    };
+    if tracks.is_empty() {
+        return;
+    }
+
+    let (title, mixed_title) = mixed_text(&tracks, |track| track.title.clone());
+    let (artist, mixed_artist) = mixed_text(&tracks, |track| track.artist.clone());
+    let (album, mixed_album) = mixed_text(&tracks, |track| track.album.clone());
+    let (album_artist, mixed_album_artist) =
+        mixed_text(&tracks, |track| track.album_artist.clone());
+    let (track_no, mixed_track_no) = mixed_number(&tracks, |track| track.track_no);
+    let (disc_no, mixed_disc_no) = mixed_number(&tracks, |track| track.disc_no);
+    let (year, mixed_year) = mixed_number(&tracks, |track| track.year);
+    let (genre, mixed_genre) = mixed_text(&tracks, |track| track.genre.clone());
+    let values = [
+        title, artist, album, album_artist, track_no, disc_no, year, genre,
+    ];
+    let mixed = [
+        mixed_title,
+        mixed_artist,
+        mixed_album,
+        mixed_album_artist,
+        mixed_track_no,
+        mixed_disc_no,
+        mixed_year,
+        mixed_genre,
+    ];
+    let names = [
+        "Title",
+        "Artist",
+        "Album",
+        "Album artist",
+        "Track no",
+        "Disc no",
+        "Year",
+        "Genre",
+    ];
+
+    let dialog = gtk::Window::builder()
+        .title("Edit tags")
+        .transient_for(&ui.window)
+        .modal(true)
+        .default_width(560)
+        .default_height(640)
+        .build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    content.set_margin_top(18);
+    content.set_margin_bottom(18);
+    content.set_margin_start(18);
+    content.set_margin_end(18);
+    let count = gtk::Label::new(Some(&format!("{} track(s) selected", ids.len())));
+    count.set_xalign(0.0);
+    count.add_css_class("dim");
+    let note = gtk::Label::new(Some(
+        "Mixed fields are left blank and unchanged. Edit a field to set it for every selected track; clear a non-mixed field to remove its value.",
+    ));
+    note.set_xalign(0.0);
+    note.set_wrap(true);
+    note.add_css_class("dim");
+    content.append(&count);
+    content.append(&note);
+
+    let grid = gtk::Grid::new();
+    grid.set_column_spacing(12);
+    grid.set_row_spacing(8);
+    grid.set_hexpand(true);
+    let mut entries = Vec::new();
+    for (index, name) in names.iter().enumerate() {
+        let label = gtk::Label::new(Some(name));
+        label.set_xalign(0.0);
+        grid.attach(&label, 0, index as i32, 1, 1);
+        let entry = gtk::Entry::new();
+        entry.set_hexpand(true);
+        if mixed[index] {
+            entry.set_placeholder_text(Some("Mixed — unchanged"));
+        } else {
+            entry.set_text(&values[index]);
+        }
+        grid.attach(&entry, 1, index as i32, 1, 1);
+        entries.push(entry);
+    }
+    content.append(&grid);
+
+    let dirty = Rc::new(RefCell::new([false; 8]));
+    for (index, entry) in entries.iter().enumerate() {
+        let dirty = dirty.clone();
+        entry.connect_changed(move |_| dirty.borrow_mut()[index] = true);
+    }
+
+    let cover = Rc::new(RefCell::new(CoverEdit::Keep));
+    let cover_status = gtk::Label::new(Some("unchanged"));
+    cover_status.add_css_class("dim");
+    let cover_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let cover_label = gtk::Label::new(Some("Front cover"));
+    cover_label.add_css_class("dim");
+    cover_row.append(&cover_label);
+    let choose_cover = gtk::Button::with_label("Choose…");
+    let remove_cover = gtk::Button::with_label("Remove");
+    let keep_cover = gtk::Button::with_label("Keep");
+    cover_row.append(&choose_cover);
+    cover_row.append(&remove_cover);
+    cover_row.append(&keep_cover);
+    cover_row.append(&cover_status);
+    content.append(&cover_row);
+    {
+        let c = cover.clone();
+        let status = cover_status.clone();
+        let parent = dialog.clone();
+        choose_cover.connect_clicked(move |_| {
+            let chooser = gtk::FileDialog::new();
+            chooser.set_title("Choose front cover");
+            chooser.set_modal(true);
+            let c = c.clone();
+            let status = status.clone();
+            let parent = parent.clone();
+            chooser.open(
+                Some(&parent),
+                gtk::gio::Cancellable::NONE,
+                move |result| {
+                    let Ok(file) = result else {
+                        return;
+                    };
+                    if let Some(path) = file.path() {
+                        *c.borrow_mut() =
+                            CoverEdit::Set(path.to_string_lossy().to_string());
+                        status.set_text(
+                            path.file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .as_ref(),
+                        );
+                    }
+                },
+            );
+        });
+    }
+    {
+        let c = cover.clone();
+        let status = cover_status.clone();
+        remove_cover.connect_clicked(move |_| {
+            *c.borrow_mut() = CoverEdit::Remove;
+            status.set_text("will remove");
+        });
+    }
+    {
+        let c = cover.clone();
+        let status = cover_status.clone();
+        keep_cover.connect_clicked(move |_| {
+            *c.borrow_mut() = CoverEdit::Keep;
+            status.set_text("unchanged");
+        });
+    }
+
+    let error = gtk::Label::new(None);
+    error.set_xalign(0.0);
+    error.set_wrap(true);
+    error.add_css_class("error");
+    content.append(&error);
+
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    buttons.set_halign(gtk::Align::End);
+    let cancel = gtk::Button::with_label("Cancel");
+    let apply = gtk::Button::with_label("Apply");
+    apply.add_css_class("suggested-action");
+    buttons.append(&cancel);
+    buttons.append(&apply);
+    content.append(&buttons);
+    dialog.set_child(Some(&content));
+    dialog.set_default_widget(Some(&apply));
+    let d = dialog.clone();
+    cancel.connect_clicked(move |_| d.close());
+
+    let entries_apply = entries;
+    let u = ui.clone();
+    let s = state.clone();
+    let dirty_apply = dirty.clone();
+    let cover_apply = cover.clone();
+    let d = dialog.clone();
+    apply.connect_clicked(move |_| {
+        let dirty = *dirty_apply.borrow();
+        let cover_value = match &*cover_apply.borrow() {
+            CoverEdit::Keep => CoverEdit::Keep,
+            CoverEdit::Remove => CoverEdit::Remove,
+            CoverEdit::Set(path) => CoverEdit::Set(path.clone()),
+        };
+        if !dirty.iter().any(|value| *value) && matches!(cover_value, CoverEdit::Keep) {
+            error.set_text("No fields changed");
+            return;
+        }
+        let text = |index: usize| -> Option<Option<String>> {
+            if !dirty[index] {
+                return None;
+            }
+            let value = entries_apply[index].text();
+            let value = value.trim();
+            Some(if value.is_empty() {
+                None
+            } else {
+                Some(value.to_string())
+            })
+        };
+        let parse = |value: &str, dirty: bool| -> Result<Option<Option<i64>>, ()> {
+            if !dirty {
+                return Ok(None);
+            }
+            if value.trim().is_empty() {
+                return Ok(Some(None));
+            }
+            value
+                .trim()
+                .parse::<i64>()
+                .map(|value| Some(Some(value)))
+                .map_err(|_| ())
+        };
+        let (Ok(track_no), Ok(disc_no), Ok(year)) = (
+            parse(&entries_apply[4].text(), dirty[4]),
+            parse(&entries_apply[5].text(), dirty[5]),
+            parse(&entries_apply[6].text(), dirty[6]),
+        ) else {
+            error.set_text("Track, disc and year must be numbers");
+            return;
+        };
+        let cover = match cover_value {
+            CoverEdit::Keep => None,
+            CoverEdit::Remove => Some(Cover {
+                action: "remove".into(),
+                path: None,
+            }),
+            CoverEdit::Set(path) => Some(Cover {
+                action: "set".into(),
+                path: Some(path),
+            }),
+        };
+        let params = UpdateTagsParams {
+            track_ids: ids.clone(),
+            fields: TagFields {
+                title: text(0),
+                artist: text(1),
+                album: text(2),
+                album_artist: text(3),
+                track_no,
+                disc_no,
+                year,
+                genre: text(7),
+            },
+            cover,
+        };
+        let client = s.borrow().client.clone();
+        match client.call::<UpdateTagsResult>("library.update_tags", &params) {
+            Ok(result) if result.failed.is_empty() => {
+                {
+                    let mut st = s.borrow_mut();
+                    st.selected.clear();
+                    st.selection_anchor = None;
+                    st.selection_focus = None;
+                    st.art_cache.clear();
+                    st.art_id = None;
+                }
+                d.close();
+                refresh_library(&u, &s);
+                refresh_playlist_page(&u, &s);
+                if let Some(track) = s.borrow().current.clone() {
+                    load_art(&u, &s, Some(&track));
+                }
+                set_status(&u, &format!("Updated {} track(s)", result.updated.len()));
+            }
+            Ok(result) => {
+                let detail = result
+                    .failed
+                    .first()
+                    .map(|failure| {
+                        format!("#{} {}: {}", failure.track_id, failure.code, failure.message)
+                    })
+                    .unwrap_or_default();
+                error.set_text(&format!(
+                    "{} updated, {} failed. {}",
+                    result.updated.len(),
+                    result.failed.len(),
+                    detail
+                ));
+            }
+            Err(call_error) => error.set_text(&format!("Tag edit failed: {call_error}")),
+        }
+    });
+    dialog.present();
+}
+
+fn open_duplicates(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let client = state.borrow().client.clone();
+    let result = match client.call::<DuplicatesResult>("library.duplicates", &EmptyParams {}) {
+        Ok(result) => result,
+        Err(error) => {
+            set_status(ui, &format!("Could not check duplicates: {error}"));
+            return;
+        }
+    };
+    let window = gtk::Window::builder()
+        .title("Duplicate tracks")
+        .transient_for(&ui.window)
+        .modal(true)
+        .default_width(820)
+        .default_height(620)
+        .build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    content.set_margin_top(16);
+    content.set_margin_bottom(16);
+    content.set_margin_start(16);
+    content.set_margin_end(16);
+    let intro = gtk::Label::new(Some(
+        "Keep the first track in each group; remove the duplicates. Deleting from the app does not remove files unless the option below is enabled.",
+    ));
+    intro.set_xalign(0.0);
+    intro.set_wrap(true);
+    intro.add_css_class("dim");
+    content.append(&intro);
+    let delete_files = gtk::CheckButton::with_label("Also delete duplicate files from disk");
+    content.append(&delete_files);
+    let warning = gtk::Label::new(Some(
+        "Files removed from disk cannot be restored by the app.",
+    ));
+    warning.set_xalign(0.0);
+    warning.add_css_class("dim");
+    content.append(&warning);
+
+    let groups = result.groups.clone();
+    let list = gtk::ListBox::new();
+    list.set_selection_mode(gtk::SelectionMode::None);
+    list.add_css_class("track-list");
+    if groups.is_empty() {
+        let label = gtk::Label::new(Some("No duplicate tracks found."));
+        label.add_css_class("dim");
+        label.set_margin_top(24);
+        label.set_margin_bottom(24);
+        list.append(&label);
+    }
+    for group in &groups {
+        let Some(first) = group.first() else {
+            continue;
+        };
+        let heading = gtk::Label::new(Some(&format!(
+            "{} — {}",
+            first.title.as_deref().unwrap_or("Untitled"),
+            first.artist.as_deref().unwrap_or("Unknown artist")
+        )));
+        heading.set_xalign(0.0);
+        heading.set_margin_top(10);
+        heading.add_css_class("row-title");
+        let meta = gtk::Label::new(Some(&format!(
+            "{} · {} tracks · {}",
+            first.album.as_deref().unwrap_or("Unknown album"),
+            group.len(),
+            format_time(first.duration_ms)
+        )));
+        meta.set_xalign(0.0);
+        meta.add_css_class("dim");
+        list.append(&heading);
+        list.append(&meta);
+        for (index, track) in group.iter().enumerate() {
+            let row = gtk::ListBoxRow::new();
+            row.add_css_class("track-row");
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let marker = gtk::Label::new(Some(if index == 0 { "keep" } else { "duplicate" }));
+            marker.set_width_chars(9);
+            marker.set_xalign(0.0);
+            marker.add_css_class(if index == 0 { "dim" } else { "error" });
+            let path = gtk::Label::new(Some(&track.path));
+            path.set_xalign(0.0);
+            path.set_hexpand(true);
+            path.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            line.append(&marker);
+            line.append(&path);
+            if index > 0 {
+                let delete = gtk::Button::with_label("Delete");
+                delete.add_css_class("destructive-action");
+                let u = ui.clone();
+                let s = state.clone();
+                let files = delete_files.clone();
+                let d = window.clone();
+                let track_id = track.id;
+                delete.connect_clicked(move |_| {
+                    let client = s.borrow().client.clone();
+                    let result = client.call::<DeleteTracksResult>(
+                        "library.delete_tracks",
+                        &DeleteTracksParams {
+                            track_ids: vec![track_id],
+                            delete_files: files.is_active(),
+                        },
+                    );
+                    match result {
+                        Ok(result) => {
+                            d.close();
+                            refresh_library(&u, &s);
+                            refresh_playlists(&u, &s);
+                            refresh_queue(&u, &s);
+                            refresh_playlist_page(&u, &s);
+                            set_status(
+                                &u,
+                                &format!(
+                                    "Removed {} track(s), {} file(s)",
+                                    result.removed, result.deleted_files
+                                ),
+                            );
+                            open_duplicates(&u, &s);
+                        }
+                        Err(error) => set_status(&u, &format!("Could not delete track: {error}")),
+                    }
+                });
+                line.append(&delete);
+            }
+            row.set_child(Some(&line));
+            list.append(&row);
+        }
+    }
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_vexpand(true);
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_child(Some(&list));
+    content.append(&scroll);
+
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    buttons.set_halign(gtk::Align::End);
+    let close = gtk::Button::with_label("Close");
+    let remove_all = gtk::Button::with_label("Remove duplicates (keep first)");
+    remove_all.add_css_class("destructive-action");
+    buttons.append(&close);
+    buttons.append(&remove_all);
+    content.append(&buttons);
+    window.set_child(Some(&content));
+    let w = window.clone();
+    close.connect_clicked(move |_| w.close());
+
+    let u = ui.clone();
+    let s = state.clone();
+    let files = delete_files.clone();
+    let d = window.clone();
+    remove_all.connect_clicked(move |_| {
+        let ids: Vec<i64> = groups
+            .iter()
+            .flat_map(|group| group.iter().skip(1).map(|track| track.id))
+            .collect();
+        if ids.is_empty() {
+            set_status(&u, "No duplicates to remove");
+            return;
+        }
+        let client = s.borrow().client.clone();
+        let result = client.call::<DeleteTracksResult>(
+            "library.delete_tracks",
+            &DeleteTracksParams {
+                track_ids: ids,
+                delete_files: files.is_active(),
+            },
+        );
+        match result {
+            Ok(result) => {
+                d.close();
+                refresh_library(&u, &s);
+                refresh_playlists(&u, &s);
+                refresh_queue(&u, &s);
+                refresh_playlist_page(&u, &s);
+                set_status(
+                    &u,
+                    &format!(
+                        "Removed {} track(s), {} file(s)",
+                        result.removed, result.deleted_files
+                    ),
+                );
+                open_duplicates(&u, &s);
+            }
+            Err(error) => set_status(&u, &format!("Could not remove duplicates: {error}")),
+        }
+    });
+    window.present();
+}
+
 fn rename_playlist_dialog(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let Some(id) = state.borrow().selected_playlist else {
         set_status(ui, "Select a playlist first");
@@ -1398,6 +1901,38 @@ fn format_time(ms: i64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+fn mixed_text(
+    tracks: &[Track],
+    get: impl Fn(&Track) -> Option<String>,
+) -> (String, bool) {
+    let values: HashSet<Option<String>> = tracks.iter().map(|track| get(track)).collect();
+    if values.len() <= 1 {
+        (
+            values.into_iter().next().flatten().unwrap_or_default(),
+            false,
+        )
+    } else {
+        (String::new(), true)
+    }
+}
+
+fn mixed_number(tracks: &[Track], get: impl Fn(&Track) -> Option<i64>) -> (String, bool) {
+    let values: HashSet<Option<i64>> = tracks.iter().map(|track| get(track)).collect();
+    if values.len() <= 1 {
+        (
+            values
+                .into_iter()
+                .next()
+                .flatten()
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            false,
+        )
+    } else {
+        (String::new(), true)
+    }
+}
+
 fn wire_navigation(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let u = ui.clone();
     let s = state.clone();
@@ -1431,6 +1966,7 @@ fn wire_library(
     state: &Rc<RefCell<State>>,
     select_all: &gtk::Button,
     clear_selection: &gtk::Button,
+    edit_tags: &gtk::Button,
 ) {
     let u = ui.clone();
     let s = state.clone();
@@ -1497,6 +2033,9 @@ fn wire_library(
         update_selection_ui(&u, &s);
         u.library_list.grab_focus();
     });
+    let u = ui.clone();
+    let s = state.clone();
+    edit_tags.connect_clicked(move |_| open_tag_editor(&u, &s));
     let u = ui.clone();
     let s = state.clone();
     ui.library_list.add_controller({
@@ -1635,6 +2174,7 @@ fn wire_sidebar(
     add_folder_button: &gtk::Button,
     rescan_button: &gtk::Button,
     create_playlist_button: &gtk::Button,
+    duplicates_button: &gtk::Button,
 ) {
     let u = ui.clone();
     let s = state.clone();
@@ -1657,6 +2197,9 @@ fn wire_sidebar(
     let u = ui.clone();
     let s = state.clone();
     rescan_button.connect_clicked(move |_| rescan_library(&u, &s));
+    let u = ui.clone();
+    let s = state.clone();
+    duplicates_button.connect_clicked(move |_| open_duplicates(&u, &s));
 }
 
 fn wire_player(
