@@ -5,19 +5,20 @@ Two local music desktop apps on one shared Rust engine.
 | App | UI | Best for |
 | --- | --- | --- |
 | **Rigel** | GTK4 + libadwaita | The player: transport, now playing, library, playlists, tray, MPRIS |
-| **Bellatrix** | Rust GUI (`egui`/`eframe`) | The library: browse, search, tags, playlists, duplicates, visualizer |
+| **Bellatrix** | GTK4 + libadwaita | The library: search/sort, multi-select, tags, playlists, duplicates, visualizer |
 
 Rigel and Bellatrix share the same library database and the same playback
 daemon. Add music in one app and it is available in the other immediately.
 
-**Status:** working desktop release (0.1.x) under active daily-use testing.
+**Status:** working desktop release (Rigel 0.1.x, Bellatrix 0.2.x) under active daily-use testing.
 
 ## Features
 
 - Local FLAC, AAC/M4A, MP3, Opus/WebM and Ogg playback
 - Gapless scheduling and optional crossfade
 - Multiple library roots
-- Search across title, artist, album and path
+- Library search across title, artist, album, year, genre and path
+- Album/year/genre field search, album sorting, and visible-result-only multi-selection
 - Playlists: create, rename, add, remove, reorder, export M3U8
 - Tag editing for common text fields and front cover
 - Duplicate detection with optional removal from the app and disk
@@ -38,7 +39,7 @@ You need both files if you want both apps:
 
 ```text
 Rigel-0.1.32.AppImage
-Bellatrix-0.1.28.AppImage
+Bellatrix-0.2.0.AppImage
 ```
 
 The same download → verify → run pattern works for either app, just like
@@ -59,7 +60,7 @@ files from the latest release. Put them in `~/Applications`.
 ```bash
 cd ~/Applications
 sha256sum -c Rigel-0.1.32.AppImage.sha256
-sha256sum -c Bellatrix-0.1.28.AppImage.sha256
+sha256sum -c Bellatrix-0.2.0.AppImage.sha256
 ```
 
 Both commands should print `OK`.
@@ -68,14 +69,14 @@ Both commands should print `OK`.
 
 ```bash
 chmod +x ~/Applications/Rigel-0.1.32.AppImage
-chmod +x ~/Applications/Bellatrix-0.1.28.AppImage
+chmod +x ~/Applications/Bellatrix-0.2.0.AppImage
 ```
 
 ### 4. Run
 
 ```bash
 ~/Applications/Rigel-0.1.32.AppImage
-~/Applications/Bellatrix-0.1.28.AppImage
+~/Applications/Bellatrix-0.2.0.AppImage
 ```
 
 You can also double-click an AppImage in Files. If your desktop asks whether to
@@ -96,7 +97,7 @@ For each app, for example Rigel:
 2. Choose **Add AppImage** / **Install**.
 3. Select `~/Applications/Rigel-0.1.32.AppImage`.
 4. Turn on integration when prompted.
-5. Repeat with `Bellatrix-0.1.28.AppImage`.
+5. Repeat with `Bellatrix-0.2.0.AppImage`.
 
 After integration, Rigel and Bellatrix appear in the application grid like any
 other native app. This is the same integration flow used for other AppImages
@@ -158,7 +159,7 @@ $XDG_RUNTIME_DIR/sirius-audio.sock             daemon socket
 
 Custom theme documentation: [docs/THEMES.md](docs/THEMES.md).
 
-Themes can be selected in Bellatrix's player controls or in Rigel's Settings.
+Themes can be selected in Bellatrix's Settings or in Rigel's Settings.
 Custom themes are loaded from `~/.config/sirius-audio/theme.json` or a path in
 `SIRIUS_AUDIO_THEME`.
 
@@ -199,7 +200,7 @@ AppImage builds are produced by GitHub Actions from this repository. See
 
 ```text
 Rigel (GTK4) ─────┐
-Bellatrix (egui) ─┼── JSON-RPC over a Unix socket ── sirius-audio daemon
+Bellatrix (GTK4) ─┼── JSON-RPC over a Unix socket ── sirius-audio daemon
 sirius-audio CLI ─┘
 ```
 
@@ -214,8 +215,6 @@ data.
 - Rigel can add the current track to a playlist; multi-selection add and full
   playlist editing are still Bellatrix-only.
 - Bellatrix M3U8 import is not implemented.
-- Bellatrix playlist move controls are still being checked; the daemon reorder
-  operation itself is implemented and tested.
 - Smart playlists, streaming, radio, podcasts, ripping, DSP/EQ and remote sync
   are outside the current scope.
 

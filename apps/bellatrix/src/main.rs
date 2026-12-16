@@ -309,7 +309,7 @@ fn build_ui(app: &adw::Application) {
                     bar_height,
                 );
             }
-            cr.fill();
+            let _ = cr.fill();
         });
     }
     sidebar.append(&visualizer);

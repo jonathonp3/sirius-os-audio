@@ -6,7 +6,7 @@
 crates/engine       library, queue, playback, playlists, daemon, CLI
 crates/protocol     shared JSON-RPC request/response/event types
 apps/rigel          GTK4 player
-apps/bellatrix      egui library/queue/visualizer
+apps/bellatrix      GTK4 library/queue/visualizer
 packaging/          per-app AppImage scripts and metadata
 docs/               contracts and operational notes
 ```
@@ -17,7 +17,7 @@ Rules that follow from the architecture:
 - Apps talk through `crates/protocol`; no ad-hoc JSON and no direct SQLite
   access from a UI.
 - Shared behaviour goes in the engine, not copied into both apps.
-- App-only concerns (GTK widgets, egui panels, MPRIS) stay in the app.
+- App-only concerns (GTK widgets, library/playlist panels, MPRIS) stay in the app.
 
 ## Toolchain
 

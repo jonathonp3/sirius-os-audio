@@ -12,7 +12,7 @@ The two apps are deliberately split:
 | App | UI | Responsibility |
 | --- | --- | --- |
 | **Rigel** | GTK4 + libadwaita | Player: transport, now playing, queue drawer, output device, MPRIS |
-| **Bellatrix** | Rust GUI (`egui`/`eframe`) | Library: browse, search, playlists, queue editing, full visualizer |
+| **Bellatrix** | GTK4 + libadwaita | Library: search/sort, multi-select, tags, playlists, queue and visualizer |
 
 Both are clients of the same engine, so opening both does not create two audio
 players or two divergent queues.
@@ -27,7 +27,7 @@ the existing Sirius OS names Vega, Lyra, Altair or Deneb.
 
 ```text
 ┌──────────────┐   ┌──────────────────┐   ┌──────────────┐
-│ Rigel GTK4   │   │ Bellatrix egui   │   │ sirius-audio │
+│ Rigel GTK4   │   │ Bellatrix GTK4   │   │ sirius-audio │
 │ player       │   │ library/queue    │   │ CLI          │
 └──────┬───────┘   └────────┬─────────┘   └──────┬───────┘
        │ JSON-RPC            │ JSON-RPC           │ JSON-RPC
@@ -117,8 +117,8 @@ and a real fallback.
   or `album.*` in the track's folder.
 - Square cover-crop; never stretch or distort. Do not upscale beyond the source
   resolution; center the native-size image on a neutral surface instead.
-- Generated fallback when no art exists: deterministic color + album/artist
-  initials, rendered at the same size as real art. No generic tiny icon.
+- Neutral art-sized placeholder when no art exists; no generic tiny icon and
+  no layout jump.
 - Loading placeholder occupies the same box, so the layout does not jump.
 - Target sizes are defined in [UI.md](UI.md); the important minimums are:
 
@@ -126,9 +126,8 @@ and a real fallback.
   | --- | ---: | ---: | ---: |
   | Rigel now playing (desktop) | 240 px | 280 px | 320 px |
   | Rigel now playing (narrow) | 180 px | 200 px | 240 px |
-  | Bellatrix now playing / album header | 220 px | 260 px | 300 px |
-  | Bellatrix album grid tile | 160 px | 180 px | 200 px |
-  | Table/list rows (thumbnails only) | 40 px | 44 px | 48 px |
+  | Bellatrix compact player-bar cover | 64 px | 80 px | 80 px |
+  | Bellatrix table/list rows (thumbnails only) | 40 px | 40 px | 48 px |
 
 - Art may occupy at most ~35% of the window width; it must never push transport
   controls off-screen.
@@ -141,7 +140,7 @@ and a real fallback.
 - Output device selection.
 - Persist the queue and last position across daemon restarts.
 - Position updates at roughly 4 Hz; state changes immediately.
-- Gapless and crossfade are not included.
+- Gapless scheduling and optional crossfade are supported.
 
 ### Playlists
 
@@ -193,7 +192,7 @@ sirius-audio daemon [--detach]
 ## Non-goals for v1
 
 No streaming services, internet radio, podcasts, ripping, CD lookup, lyrics,
-DSP, EQ, crossfade, gapless, plugins, remote control, multi-room, mobile sync,
+DSP, EQ, plugins, remote control, multi-room, mobile sync,
 cloud sync, smart playlists, auto-playlists, playlist import, folder watching,
 or video playback.
 
@@ -213,19 +212,31 @@ metadata lookup, tag presets, lyrics editing, undo and audio-file backups in v1.
 - Tags are read-only here; tag and cover editing belong to Bellatrix.
 - No library browser and no full playlist editor; those belong to Bellatrix.
 
-### Bellatrix (egui)
+### Bellatrix (GTK4 library)
 
-- Left sidebar: Library, Albums, Artists, Playlists.
-- Album grid with 160–200 px art tiles, then a table view:
-  search/filter/sort; double-click to play; context menu to queue.
-- Queue panel: reorder/remove; save as playlist.
-- Playlist editor: create/rename/delete, drag tracks in, reorder, remove,
-  export dialog.
-- Multi-select tag editor: text fields, mixed-value handling, explicit clear,
-  front-cover replace/remove, per-track results.
-- Now-playing side panel with 220–300 px art.
-- Visualizer view; art is optional and never a full-window background.
-- No MPRIS registration; no transport ownership beyond commands.
+- Left sidebar: Library, Queue, Playlists, Add folder, Rescan, Duplicates,
+  Settings and a compact spectrum visualizer.
+- Library table with title/artist, album, year, genre and duration columns.
+- Search field selector: all fields, title, artist, album, year or genre.
+- Sort selector: album, artist, title, year, genre or duration, with a
+  direction toggle.
+- Selection follows only the visible sorted result set. Ctrl-click toggles
+  rows; Shift-click and Shift-arrow select ranges; Select visible and Clear
+  operate on the filtered set.
+- Add selected visible tracks to a playlist without changing the shared media
+  database or its schema.
+- Queue view with clear; compact bottom player bar with 80px cover, previous,
+  play/pause, next, shuffle, seek and volume.
+- Playlist editor: create, rename, delete, add selected tracks, play all,
+  reorder, remove and export M3U8.
+- Tag editor: multi-track text/number fields, mixed-value handling and front
+  cover keep/replace/remove.
+- Duplicate detection window with per-row delete, keep-first cleanup and
+  optional file deletion.
+- Settings: theme, output device, crossfade, remove missing tracks and reset
+  library.
+- No MPRIS registration; playback, device, queue and playlist state stay in
+  the daemon.
 
 ## Persistence
 
@@ -252,9 +263,10 @@ The MVP is complete when all of these are true:
 8. `cargo test --workspace` passes; the AppImages are built only by CI and
    published to `latest` with zsync and checksums.
 9. At 1280×800 and 1920×1080, Rigel's now-playing art is at least 240 logical
-   pixels (180 in the narrow layout) and Bellatrix's is at least 220; album
-   tiles are at least 160; no art is stretched, and missing art produces a
-   same-size generated fallback with no layout jump.
+   pixels (180 in the narrow layout); Bellatrix's compact player-bar art is
+   80 logical pixels in the original 85px bar and its row thumbnails are 40
+   logical pixels. No art is stretched, and missing art leaves row/bar sizes
+   stable.
 10. Editing a FLAC's title/artist and front cover is visible in another player,
     the audio stream is unchanged, and the DB reflects the new values.
 11. A forced write failure (read-only file, invalid image, full disk) leaves the

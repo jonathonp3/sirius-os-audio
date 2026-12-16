@@ -24,11 +24,9 @@ texture.
 | Rigel now playing, desktop ≥ 900 px wide | 240 | 280 | 320 |
 | Rigel now playing, narrow < 900 px | 180 | 200 | 240 |
 | Rigel queue row thumbnail | 40 | 44 | 48 |
-| Bellatrix now playing side panel | 220 | 260 | 300 |
-| Bellatrix album header | 220 | 260 | 300 |
-| Bellatrix album grid tile | 160 | 180 | 200 |
-| Bellatrix table thumbnail | 40 | 44 | 48 |
-| Bellatrix visualizer side art (optional) | 160 | 200 | 240 |
+| Bellatrix compact player-bar cover | 64 | 80 | 80 |
+| Bellatrix table/queue/playlist thumbnail | 40 | 40 | 48 |
+| Bellatrix visualizer panel | 56 | 64 | 80 |
 
 Rules:
 
@@ -46,12 +44,13 @@ Rules:
 
 Breakpoints are guidance, not a framework requirement:
 
-- **≥ 1200 px**: Bellatrix three columns (sidebar, content, now playing);
-  album tiles 180 px.
-- **900–1199 px**: two columns; now-playing panel may collapse to a header.
-- **< 900 px**: Rigel stacks art above controls; Bellatrix moves now playing to
-  the top; art 180–220 px. Do not shrink below 160 px in a primary view.
-- Minimum window: 720×520 for Rigel; 900×600 for Bellatrix.
+- **≥ 1200 px**: Bellatrix uses a 250px sidebar plus the library/playlist
+  content and a compact bottom player bar; there is no now-playing side panel.
+- **900–1199 px**: Bellatrix keeps the sidebar and content; table columns
+  compress and the library title column ellipsizes.
+- **< 900 px**: below Bellatrix's supported minimum; Rigel stacks art above
+  controls. Do not shrink primary Rigel art below 160 px.
+- Minimum window: 720×520 for Rigel; 1060×680 for Bellatrix.
 
 Do not full-bleed album art as a background. Do not animate it. A blurred
 backdrop is allowed only at low opacity and must not reduce text contrast.
@@ -76,11 +75,8 @@ Cache:
 
 ## Fallback
 
-- Deterministic from album/artist name: two-tone color pair and initials, or a
-  simple geometric mark.
-- Same dimensions as real art, so the grid and now-playing layout stay stable.
-- Alt/accessibility label: `Album art for <album> by <artist>`; fallback label
-  says `No album art`.
+- A neutral art-sized placeholder when no cover exists.
+- Same dimensions as real art, so the row and player-bar layout stay stable.
 - Never use a generic 48 px music-note icon in a primary art slot.
 
 ## GTK (Rigel)
@@ -95,28 +91,31 @@ Cache:
   1×.
 - The queue drawer uses a separate 40–48 px thumbnail renderer.
 
-## egui (Bellatrix)
+## GTK (Bellatrix)
 
-- Request a square texture; crop with a UV rect for non-square sources instead
-  of stretching.
-- Use `Image::fit_to_exact_size` only after preserving aspect ratio, or
-  `max_size`; compute a centered square UV crop.
-- Set `TextureOptions::LINEAR`; mipmaps are optional but preferred for grids.
-- The album grid is a responsive wrap; tile art is 160–200 px, with title and
-  artist below, not overlaid.
-- Now-playing panel is a fixed-width side panel with a 220–300 px image.
-
+- Use `GtkPicture` with `content-fit = Cover` for row thumbnails and the compact
+  player-bar cover.
+- Row thumbnails are 40×40 and the player-bar cover is 80×80. Keep both
+  shrinkable so an original 500px cover does not force row or bar growth.
+- The player bar stays at its original 85px height including padding/border;
+  the 80px cover fits by reducing vertical padding.
+- Use cached artwork keyed by art ID and reuse one path across tracks sharing a
+  cover.
+- The visualizer is a 64px-high drawing area in the sidebar; bars use the
+  active theme accent and redraw from `visualizer.bands` events.
+- There is no album grid and no now-playing side panel in the GTK release.
 ## Acceptance checks
 
 Manual, outside the agent sandbox:
 
-1. At 1280×800 and 1920×1080, measure Rigel and Bellatrix now-playing art:
-   at least 240 px (Rigel desktop) / 220 px (Bellatrix).
-2. Album grid tiles are at least 160 px.
+1. At 1280×800 and 1920×1080, measure Rigel's now-playing art at least 240 px
+   and Bellatrix's compact player-bar cover at 80 px inside the original 85px
+   bar.
+2. Bellatrix row thumbnails are 40 px; there is no album grid in the GTK app.
 3. Load a non-square cover: it is center-cropped, not stretched.
 4. Load a 300 px cover into a 320 px slot: it is not blurry or enlarged.
-5. Delete the cover: the generated fallback is the same size and the layout
-   does not move.
+5. Delete the cover: the neutral placeholder stays the same size and the
+   layout does not move.
 6. Switch scale factor 1× → 2×: art stays sharp, not pixelated.
 7. A long album title does not overlap the art or push controls off-screen.
 
@@ -129,17 +128,17 @@ Bellatrix.
   `Edit N tracks`.
 - Text fields: title, artist, album, album artist, track no, disc no, year,
   genre.
-- Mixed values are shown as a distinct `Mixed` state, not as blank and not as
-  the first track's value. Typing sets the value for all selected tracks;
-  "Clear" explicitly removes it.
+- Mixed values are shown as a distinct `Mixed — unchanged` state, not as the
+  first track's value. Typing sets that field for every selected track;
+  clearing a non-mixed field removes its value. Mixed fields stay unchanged
+  until edited.
 - The dialog sends only fields the user changed. Untouched fields are omitted.
-- Front-cover preview is 160–200 px. Replace/remove actions show the new image
-  before applying; invalid or >20 MB images are rejected with a reason.
-- Apply runs off the UI thread with a progress indicator. Per-track failures
-  are listed with the file and reason; successful tracks refresh immediately.
+- Front-cover controls are Choose / Remove / Keep with a short current-state
+  label.
+- Apply sends only edited fields. Per-track failures are reported in the
+  dialog; successful edits refresh the library immediately.
 - No automatic file renaming or folder movement from the dialog.
-- Keyboard: Escape cancels, Enter applies when the form is valid; every field
-  has a visible label, not just a placeholder.
+- Every field has a visible label, not just a placeholder.
 
 ## Non-goals
 

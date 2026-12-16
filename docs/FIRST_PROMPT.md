@@ -208,7 +208,7 @@ remove them to make the run start.
 2. Queue state machine + playlists + M3U8 export.
 3. Atomic tag editing and cover replacement.
 4. Rigel GTK player.
-5. Bellatrix egui library/queue/visualizer.
+5. Bellatrix GTK library/queue/visualizer.
 6. AppImage packaging.
 
 After step 1, those areas are independent enough to run as separate

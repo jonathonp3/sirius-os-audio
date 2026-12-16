@@ -6,7 +6,7 @@
   <name>Bellatrix</name>
   <summary>Music library workspace for Sirius Audio</summary>
   <description>
-    <p>Bellatrix is the native egui workspace for browsing the Sirius Audio library, editing tags, managing the queue and viewing the spectrum visualizer.</p>
+    <p>Bellatrix is the native GTK4 library workspace for browsing and searching the Sirius Audio library, sorting and multi-selecting tracks, editing tags, managing playlists and the queue, and viewing the spectrum visualizer.</p>
   </description>
   <launchable type="desktop-id">org.siriusos.Bellatrix.desktop</launchable>
   <provides>
@@ -18,6 +18,9 @@
     <category>Music</category>
   </categories>
   <releases>
+    <release version="0.2.0" date="2026-12-16">
+      <description><p>GTK4 rewrite with field search, album sorting, visible-result multi-selection, shared playlists, album art, tag editor, duplicate detection, visualizer, settings, tray and library cleanup.</p></description>
+    </release>
     <release version="0.1.2" date="2026-12-15">
       <description><p>Adds playlist management, editing and M3U8 export.</p></description>
     </release>

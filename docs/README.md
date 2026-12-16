@@ -17,7 +17,7 @@ Start with the specification, then the protocol and schema before writing code.
 - Repo: `sirius-os-audio`.
 - Engine: headless `sirius-audio` daemon + CLI, JSON-RPC over a Unix socket.
 - **Rigel**: GTK4 + libadwaita player.
-- **Bellatrix**: Rust GUI (`egui`/`eframe`) library, queue and visualizer.
+- **Bellatrix**: GTK4 + libadwaita library, queue, playlist editor and visualizer.
 - Playlists: create, rename, delete, add/remove/reorder tracks, export M3U8.
 - Distribution: AppImage only, built in CI, published to `latest`.
 
