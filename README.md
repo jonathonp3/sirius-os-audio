@@ -5,7 +5,7 @@ Two local music desktop apps on one shared Rust engine.
 | App | UI | Best for |
 | --- | --- | --- |
 | **Rigel** | GTK4 + libadwaita | The player: transport, now playing, library, playlists, tray, MPRIS |
-| **Bellatrix** | GTK4 + libadwaita | The library: search/sort, multi-select, tags, playlists, duplicates |
+| **Bellatrix** | GTK4 + libadwaita | The library: search/sort, multi-select, tags, playlists, duplicates, visualizer |
 
 Rigel and Bellatrix share the same library database and the same playback
 daemon. Add music in one app and it is available in the other immediately.
@@ -24,6 +24,7 @@ daemon. Add music in one app and it is available in the other immediately.
 - Duplicate detection with optional removal from the app and disk
 - Missing-track tracking, rescan and library reset
 - Shuffle playback without changing stored queue/playlist order
+- Spectrum visualizer
 - MPRIS metadata and artwork for desklets, media keys and remotes
 - System tray with Show, Hide to tray and Quit
 - Ant, Ant Light, Sweet and custom themes
@@ -38,7 +39,7 @@ You need both files if you want both apps:
 
 ```text
 Rigel-0.1.33.AppImage
-Bellatrix-0.2.1.AppImage
+Bellatrix-0.2.2.AppImage
 ```
 
 The same download → verify → run pattern works for either app, just like
@@ -59,7 +60,7 @@ files from the latest release. Put them in `~/Applications`.
 ```bash
 cd ~/Applications
 sha256sum -c Rigel-0.1.33.AppImage.sha256
-sha256sum -c Bellatrix-0.2.1.AppImage.sha256
+sha256sum -c Bellatrix-0.2.2.AppImage.sha256
 ```
 
 Both commands should print `OK`.
@@ -68,14 +69,14 @@ Both commands should print `OK`.
 
 ```bash
 chmod +x ~/Applications/Rigel-0.1.33.AppImage
-chmod +x ~/Applications/Bellatrix-0.2.1.AppImage
+chmod +x ~/Applications/Bellatrix-0.2.2.AppImage
 ```
 
 ### 4. Run
 
 ```bash
 ~/Applications/Rigel-0.1.33.AppImage
-~/Applications/Bellatrix-0.2.1.AppImage
+~/Applications/Bellatrix-0.2.2.AppImage
 ```
 
 You can also double-click an AppImage in Files. If your desktop asks whether to
@@ -96,7 +97,7 @@ For each app, for example Rigel:
 2. Choose **Add AppImage** / **Install**.
 3. Select `~/Applications/Rigel-0.1.33.AppImage`.
 4. Turn on integration when prompted.
-5. Repeat with `Bellatrix-0.2.1.AppImage`.
+5. Repeat with `Bellatrix-0.2.2.AppImage`.
 
 After integration, Rigel and Bellatrix appear in the application grid like any
 other native app. This is the same integration flow used for other AppImages

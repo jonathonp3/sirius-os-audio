@@ -4,15 +4,15 @@
 
 Sirius OS Audio is a local music suite: one headless Rust engine and two small
 clients. It plays local files, keeps a library, maintains a queue, manages
-persistent playlists, and edits tags and a front cover. It does not stream,
-sync, rip or process audio beyond volume.
+persistent playlists, edits tags and a front cover, and shows a spectrum
+visualizer. It does not stream, sync, rip or process audio beyond volume.
 
 The two apps are deliberately split:
 
 | App | UI | Responsibility |
 | --- | --- | --- |
 | **Rigel** | GTK4 + libadwaita | Player: transport, now playing, queue drawer, output device, MPRIS |
-| **Bellatrix** | GTK4 + libadwaita | Library: search/sort, multi-select, tags, playlists and queue |
+| **Bellatrix** | GTK4 + libadwaita | Library: search/sort, multi-select, tags, playlists, queue and visualizer |
 
 Both are clients of the same engine, so opening both does not create two audio
 players or two divergent queues.
@@ -212,8 +212,8 @@ metadata lookup, tag presets, lyrics editing, undo and audio-file backups in v1.
 
 ### Bellatrix (GTK4 library)
 
-- Left sidebar: Library, Queue, Playlists, Add folder, Rescan, Duplicates and
-  Settings.
+- Left sidebar: Library, Queue, Playlists, Add folder, Rescan, Duplicates,
+  Settings and a compact spectrum visualizer.
 - Library table with title/artist, album, year, genre and duration columns.
 - Search field selector: all fields, title, artist, album, year or genre.
 - Sort selector: album, artist, title, year, genre or duration, with a
@@ -257,8 +257,7 @@ The MVP is complete when all of these are true:
    and played back by another M3U8-capable player.
 6. Exporting with a missing track fails and names the file; `--skip-missing`
    succeeds and reports it.
-7. Bellatrix searches by year or genre, sorts the results, and adds only the
-   selected visible rows to a playlist.
+7. The visualizer moves while audio plays and stops when paused.
 8. `cargo test --workspace` passes; the AppImages are built only by CI and
    published to `latest` with zsync and checksums.
 9. At 1280×800 and 1920×1080, Rigel's now-playing art is at least 240 logical
@@ -272,6 +271,8 @@ The MVP is complete when all of these are true:
     original file byte-for-byte unchanged and reports the failure per track.
 12. Editing multiple tracks with mixed tags keeps untouched fields and clears
     only explicitly cleared fields.
+13. Bellatrix searches by year or genre, sorts the results, and adds only the
+    selected visible rows to a playlist.
 
 ## Milestones
 
@@ -281,7 +282,7 @@ The MVP is complete when all of these are true:
 | 1 | Engine core + CLI | scan/search/queue/playlist/tag commands work with a null sink; tests pass |
 | 2 | Real playback | symphonia + cpal; position/seek/volume; manual audio test |
 | 3 | Rigel | GTK transport, queue drawer, MPRIS, playlist load/save |
-| 4 | Bellatrix | library table, tag editor, queue editor, playlist CRUD + export |
+| 4 | Bellatrix | library table, tag editor, queue editor, playlist CRUD + export, visualizer |
 | 5 | Packaging | both AppImages built in CI, published to `latest`, verified from artifact |
 
 ## Constraints
