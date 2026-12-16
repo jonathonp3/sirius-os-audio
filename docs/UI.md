@@ -26,7 +26,6 @@ texture.
 | Rigel queue row thumbnail | 40 | 44 | 48 |
 | Bellatrix compact player-bar cover | 64 | 80 | 80 |
 | Bellatrix table/queue/playlist thumbnail | 40 | 40 | 48 |
-| Bellatrix visualizer panel | 56 | 64 | 80 |
 
 Rules:
 
@@ -101,9 +100,8 @@ Cache:
   the 80px cover fits by reducing vertical padding.
 - Use cached artwork keyed by art ID and reuse one path across tracks sharing a
   cover.
-- The visualizer is a 64px-high drawing area in the sidebar; bars use the
-  active theme accent and redraw from `visualizer.bands` events.
-- There is no album grid and no now-playing side panel in the GTK release.
+- There is no album grid, no now-playing side panel and no visualizer panel
+  in the GTK release.
 ## Acceptance checks
 
 Manual, outside the agent sandbox:

@@ -1,10 +1,10 @@
 # Custom themes
 
-Sirius Audio ships two built-in themes:
+Sirius Audio ships three built-in themes:
 
-- `ant` — slate surfaces and sage accent
+- `ant` — dark slate surfaces and sage accent
+- `ant-light` — light surfaces and red accent
 - `sweet` — navy surfaces and teal accent
-- `photocraft` — PhotoCraft Pro (Medium Gray): gray panels, charcoal canvas, blue accent
 
 Both Rigel and Bellatrix read the theme when they start.
 
@@ -18,7 +18,7 @@ SIRIUS_AUDIO_THEME=sweet cargo run -p bellatrix
 For the AppImage, set the variable in your desktop launcher or run:
 
 ```bash
-SIRIUS_AUDIO_THEME=sweet ./Rigel-0.1.6.AppImage
+SIRIUS_AUDIO_THEME=sweet ./Rigel-0.1.33.AppImage
 ```
 
 ## Create a custom theme
@@ -56,7 +56,7 @@ Then restart Rigel and Bellatrix. No rebuild is needed.
 You can also point to a theme file explicitly:
 
 ```bash
-SIRIUS_AUDIO_THEME=~/my-theme.json ./Rigel-0.1.6.AppImage
+SIRIUS_AUDIO_THEME=~/my-theme.json ./Rigel-0.1.33.AppImage
 ```
 
 `SIRIUS_AUDIO_THEME` accepts `ant`, `sweet`, or a path to a JSON file. The config

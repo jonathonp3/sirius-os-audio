@@ -723,15 +723,14 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
     theme_title.set_xalign(0.0);
     theme_title.add_css_class("section-title");
     content.append(&theme_title);
-    let theme_names = ["PhotoCraft", "Ant", "Light", "Dark", "Sweet", "Custom"];
+    let theme_names = ["Ant", "Light", "Dark", "Sweet", "Custom"];
     let theme_drop = gtk::DropDown::from_strings(&theme_names);
     theme_drop.connect_selected_notify(|drop| {
         let spec = match drop.selected() {
-            0 => "photocraft",
-            1 => "ant",
-            2 => "light",
-            3 => "dark",
-            4 => "sweet",
+            0 => "ant",
+            1 => "light",
+            2 => "dark",
+            3 => "sweet",
             _ => "custom",
         };
         if spec != "custom" {
@@ -741,7 +740,7 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
             let manager = adw::StyleManager::default();
             if spec == "light" {
                 manager.set_color_scheme(adw::ColorScheme::ForceLight);
-            } else if spec == "photocraft" || spec == "dark" || spec == "ant" || spec == "sweet" {
+            } else if spec == "dark" || spec == "ant" || spec == "sweet" {
                 manager.set_color_scheme(adw::ColorScheme::ForceDark);
             }
             install_css();

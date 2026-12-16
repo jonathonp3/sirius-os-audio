@@ -6,7 +6,7 @@
 crates/engine       library, queue, playback, playlists, daemon, CLI
 crates/protocol     shared JSON-RPC request/response/event types
 apps/rigel          GTK4 player
-apps/bellatrix      GTK4 library/queue/visualizer
+apps/bellatrix      GTK4 library/queue/playlists
 packaging/          per-app AppImage scripts and metadata
 docs/               contracts and operational notes
 ```

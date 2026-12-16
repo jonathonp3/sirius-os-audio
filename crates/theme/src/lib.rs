@@ -125,16 +125,6 @@ pub fn ant_light() -> Palette {
     )
 }
 
-pub fn photocraft() -> Palette {
-    // PhotoCraft's Pro (Medium Gray) palette:
-    // chrome #535353, dock #424242, canvas #282828, field #454545,
-    // border #686868, text #EEEEEE, accent #378EF0.
-    palette(
-        "#424242", "#242424", "#535353", "#686868", "#eeeeee", "#d4d4d4", "#a0a0a0", "#808080",
-        "#378ef0", "#6b6b6b", "#ffffff", "#6b6b6b", "#9b59b6", "#378ef0", "#ec5b62",
-    )
-}
-
 pub fn sweet() -> Palette {
     palette(
         "#161925", "#1b1e2b", "#1f2333", "#2d3345", "#c3c7d1", "#aab0bd", "#8b91a1", "#70768a",
@@ -188,7 +178,6 @@ pub fn save_builtin(spec: &str) -> bool {
         "ant" | "dark" => ant(),
         "ant-light" | "light" => ant_light(),
         "sweet" => sweet(),
-        "photocraft" => photocraft(),
         _ => return false,
     };
     let value = serde_json::json!({
@@ -223,12 +212,6 @@ fn select(spec: &str) -> Option<Palette> {
     if spec.eq_ignore_ascii_case("sweet") {
         return Some(sweet());
     }
-    if spec.eq_ignore_ascii_case("photocraft")
-        || spec.eq_ignore_ascii_case("pro")
-        || spec.eq_ignore_ascii_case("pro-medium")
-    {
-        return Some(photocraft());
-    }
     if spec.eq_ignore_ascii_case("custom") {
         return load_file(&config_path());
     }
@@ -244,7 +227,7 @@ fn load() -> Palette {
             return palette;
         }
     }
-    load_file(&config_path()).unwrap_or_else(photocraft)
+    load_file(&config_path()).unwrap_or_else(ant)
 }
 
 fn config_path() -> PathBuf {

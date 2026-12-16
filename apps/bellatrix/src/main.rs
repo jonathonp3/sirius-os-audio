@@ -32,7 +32,6 @@ use sirius_audio_protocol::playlist::{
 use sirius_audio_protocol::queue::{
     QueueAddParams, QueueClearParams, QueueGetResult, QueueItem, QueueSetShuffleParams,
 };
-use sirius_audio_protocol::visualizer::{VisualizerSubscribeParams, VisualizerSubscribeResult};
 use sirius_audio_protocol::{EmptyParams, Event};
 use sirius_audio_theme as theme;
 
@@ -117,8 +116,6 @@ struct Ui {
     remaining: gtk::Label,
     volume: gtk::Scale,
     shuffle_button: gtk::ToggleButton,
-    visualizer: gtk::DrawingArea,
-    visualizer_bands: Rc<RefCell<Vec<f32>>>,
     status: gtk::Label,
 }
 
@@ -271,48 +268,6 @@ fn build_ui(app: &adw::Application) {
     sidebar.append(&rescan_button);
     sidebar.append(&duplicates_button);
     sidebar.append(&settings_button);
-    let spectrum_heading = gtk::Label::new(Some("Spectrum"));
-    spectrum_heading.set_xalign(0.0);
-    spectrum_heading.add_css_class("section-title");
-    sidebar.append(&spectrum_heading);
-    let visualizer = gtk::DrawingArea::new();
-    visualizer.set_content_height(64);
-    visualizer.set_hexpand(true);
-    visualizer.add_css_class("visualizer");
-    let visualizer_bands = Rc::new(RefCell::new(Vec::<f32>::new()));
-    {
-        let bands = visualizer_bands.clone();
-        visualizer.set_draw_func(move |_, cr, width, height| {
-            let bands = bands.borrow();
-            if bands.is_empty() {
-                return;
-            }
-            let palette = theme::current();
-            let (red, green, blue) = palette.rgb_hex(&palette.accent);
-            cr.set_source_rgba(
-                red as f64 / 255.0,
-                green as f64 / 255.0,
-                blue as f64 / 255.0,
-                0.95,
-            );
-            let count = bands.len();
-            let gap = 2.0;
-            let bar_width =
-                ((width as f64 - gap * (count.saturating_sub(1)) as f64) / count as f64).max(1.0);
-            for (index, band) in bands.iter().enumerate() {
-                let level = (*band as f64).clamp(0.0, 1.0);
-                let bar_height = ((height as f64 - 4.0) * level).max(1.0);
-                cr.rectangle(
-                    index as f64 * (bar_width + gap),
-                    height as f64 - 2.0 - bar_height,
-                    bar_width,
-                    bar_height,
-                );
-            }
-            let _ = cr.fill();
-        });
-    }
-    sidebar.append(&visualizer);
     let status = gtk::Label::new(Some("Connected to Sirius Audio"));
     status.set_xalign(0.0);
     status.set_wrap(true);
@@ -556,8 +511,6 @@ fn build_ui(app: &adw::Application) {
         remaining,
         volume,
         shuffle_button: shuffle_button.clone(),
-        visualizer,
-        visualizer_bands,
         status,
     });
 
@@ -595,10 +548,6 @@ fn build_ui(app: &adw::Application) {
     refresh_player(&ui, &state);
     render_library(&ui, &state);
     choose_view(&ui, &state, View::Library);
-    let _ = state.borrow().client.call::<VisualizerSubscribeResult>(
-        "visualizer.subscribe",
-        &VisualizerSubscribeParams { bands: Some(48) },
-    );
     window.present();
 }
 
@@ -627,7 +576,6 @@ fn install_css() {
     .row-time { font-size: 11px; color: #6f7d84; font-feature-settings: "tnum"; }
     .album-art { border-radius: 9px; background-color: #273338; }
     .row-art { border-radius: 5px; background-color: #273338; }
-    .visualizer { background-color: #273338; border-radius: 8px; }
     .player-bar { background-color: #222e32; border-top: 1px solid #344248; padding: 2px 16px; }
     .now-title { font-weight: 700; font-size: 14px; }
     .now-subtitle { font-size: 12px; color: #aeb5bd; }
@@ -1527,23 +1475,21 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     appearance.set_xalign(0.0);
     appearance.add_css_class("section-title");
     content.append(&appearance);
-    let theme_names = ["PhotoCraft", "Ant", "Light", "Dark", "Sweet", "Custom"];
+    let theme_names = ["Ant", "Light", "Dark", "Sweet", "Custom"];
     let theme_drop = gtk::DropDown::from_strings(&theme_names);
     let palette = theme::current();
-    let selected_theme = if palette.bg.eq_ignore_ascii_case(&theme::photocraft().bg) {
+    let selected_theme = if palette.bg.eq_ignore_ascii_case(&theme::ant().bg) {
         0
-    } else if palette.bg.eq_ignore_ascii_case(&theme::ant().bg) {
-        1
     } else if palette.bg.eq_ignore_ascii_case(&theme::ant_light().bg) {
-        2
+        1
     } else if palette.bg.eq_ignore_ascii_case(&theme::sweet().bg) {
-        4
+        3
     } else {
-        5
+        4
     };
     theme_drop.set_selected(selected_theme);
     let theme_note = gtk::Label::new(Some(
-        "PhotoCraft, Ant, Light, Dark and Sweet are built in. Custom uses ~/.config/sirius-audio/theme.json.",
+        "Ant, Light, Dark and Sweet are built in. Custom uses ~/.config/sirius-audio/theme.json.",
     ));
     theme_note.set_xalign(0.0);
     theme_note.set_wrap(true);
@@ -1554,11 +1500,10 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         let u = ui.clone();
         theme_drop.connect_selected_notify(move |drop| {
             let spec = match drop.selected() {
-                0 => "photocraft",
-                1 => "ant",
-                2 => "light",
-                3 => "dark",
-                4 => "sweet",
+                0 => "ant",
+                1 => "light",
+                2 => "dark",
+                3 => "sweet",
                 _ => "custom",
             };
             if spec != "custom" {
@@ -1572,7 +1517,6 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
                     manager.set_color_scheme(adw::ColorScheme::ForceDark);
                 }
                 install_css();
-                u.visualizer.queue_draw();
                 set_status(&u, &format!("Theme set to {spec}"));
             } else {
                 set_status(&u, "Could not load that theme");
@@ -2792,20 +2736,6 @@ fn wire_events(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, events: Receiver<Event>)
                     refresh_playlists(&ui, &state);
                 }
                 "queue.changed" => refresh_queue(&ui, &state),
-                "visualizer.bands" => {
-                    if let Some(values) = event
-                        .params
-                        .get("bands")
-                        .and_then(serde_json::Value::as_array)
-                    {
-                        *ui.visualizer_bands.borrow_mut() = values
-                            .iter()
-                            .filter_map(serde_json::Value::as_f64)
-                            .map(|value| value as f32)
-                            .collect();
-                        ui.visualizer.queue_draw();
-                    }
-                }
                 "scan" => {
                     let scan_state = event
                         .params
