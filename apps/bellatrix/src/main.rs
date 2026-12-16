@@ -18,7 +18,9 @@ use sirius_audio_protocol::library::{
 };
 use sirius_audio_protocol::methods::{ScanParams, SearchParams, SearchResult, Track};
 use sirius_audio_protocol::player::{
-    PlayerPlayParams, PlayerStateParams, PlayerStateResult, PlayerVolumeParams,
+    PlayerCrossfadeParams, PlayerCrossfadeResult, PlayerDevicesParams, PlayerDevicesResult,
+    PlayerPlayParams, PlayerSetDeviceParams, PlayerStateParams, PlayerStateResult,
+    PlayerVolumeParams,
 };
 use sirius_audio_protocol::playlist::{
     PlaylistAddParams, PlaylistCreateParams, PlaylistCreateResult, PlaylistDeleteParams,
@@ -28,6 +30,7 @@ use sirius_audio_protocol::playlist::{
 use sirius_audio_protocol::queue::{
     QueueAddParams, QueueClearParams, QueueGetResult, QueueItem,
 };
+use sirius_audio_protocol::visualizer::{VisualizerSubscribeParams, VisualizerSubscribeResult};
 use sirius_audio_protocol::{EmptyParams, Event};
 use sirius_audio_theme as theme;
 
@@ -76,6 +79,7 @@ struct State {
     seek_grace: u8,
     art_id: Option<String>,
     art_cache: HashMap<String, Option<PathBuf>>,
+    device: String,
 }
 
 struct Ui {
@@ -109,6 +113,8 @@ struct Ui {
     elapsed: gtk::Label,
     remaining: gtk::Label,
     volume: gtk::Scale,
+    visualizer: gtk::DrawingArea,
+    visualizer_bands: Rc<RefCell<Vec<f32>>>,
     status: gtk::Label,
 }
 
@@ -176,6 +182,7 @@ fn build_ui(app: &adw::Application) {
         seek_grace: 0,
         art_id: None,
         art_cache: HashMap::new(),
+        device: String::new(),
     };
     recompute_visible(&mut initial);
     let state = Rc::new(RefCell::new(initial));
@@ -227,9 +234,53 @@ fn build_ui(app: &adw::Application) {
     let add_folder_button = gtk::Button::with_label("Add music folder");
     let rescan_button = gtk::Button::with_label("Rescan library");
     let duplicates_button = gtk::Button::with_label("Duplicates");
+    let settings_button = gtk::Button::with_label("Settings");
     sidebar.append(&add_folder_button);
     sidebar.append(&rescan_button);
     sidebar.append(&duplicates_button);
+    sidebar.append(&settings_button);
+    let spectrum_heading = gtk::Label::new(Some("Spectrum"));
+    spectrum_heading.set_xalign(0.0);
+    spectrum_heading.add_css_class("section-title");
+    sidebar.append(&spectrum_heading);
+    let visualizer = gtk::DrawingArea::new();
+    visualizer.set_content_height(64);
+    visualizer.set_hexpand(true);
+    visualizer.add_css_class("visualizer");
+    let visualizer_bands = Rc::new(RefCell::new(Vec::<f32>::new()));
+    {
+        let bands = visualizer_bands.clone();
+        visualizer.set_draw_func(move |_, cr, width, height| {
+            let bands = bands.borrow();
+            if bands.is_empty() {
+                return;
+            }
+            let palette = theme::current();
+            let (red, green, blue) = palette.rgb_hex(&palette.accent);
+            cr.set_source_rgba(
+                red as f64 / 255.0,
+                green as f64 / 255.0,
+                blue as f64 / 255.0,
+                0.95,
+            );
+            let count = bands.len();
+            let gap = 2.0;
+            let bar_width =
+                ((width as f64 - gap * (count.saturating_sub(1)) as f64) / count as f64).max(1.0);
+            for (index, band) in bands.iter().enumerate() {
+                let level = (*band as f64).clamp(0.0, 1.0);
+                let bar_height = ((height as f64 - 4.0) * level).max(1.0);
+                cr.rectangle(
+                    index as f64 * (bar_width + gap),
+                    height as f64 - 2.0 - bar_height,
+                    bar_width,
+                    bar_height,
+                );
+            }
+            cr.fill();
+        });
+    }
+    sidebar.append(&visualizer);
     let status = gtk::Label::new(Some("Connected to Sirius Audio"));
     status.set_xalign(0.0);
     status.set_wrap(true);
@@ -464,6 +515,8 @@ fn build_ui(app: &adw::Application) {
         elapsed,
         remaining,
         volume,
+        visualizer,
+        visualizer_bands,
         status,
     });
 
@@ -487,6 +540,7 @@ fn build_ui(app: &adw::Application) {
         &rescan_button,
         &create_playlist_button,
         &duplicates_button,
+        &settings_button,
     );
     wire_events(
         &ui,
@@ -499,6 +553,10 @@ fn build_ui(app: &adw::Application) {
     refresh_player(&ui, &state);
     render_library(&ui, &state);
     choose_view(&ui, &state, View::Library);
+    let _ = state.borrow().client.call::<VisualizerSubscribeResult>(
+        "visualizer.subscribe",
+        &VisualizerSubscribeParams { bands: Some(48) },
+    );
     window.present();
 }
 
@@ -527,6 +585,7 @@ fn install_css() {
     .row-time { font-size: 11px; color: #6f7d84; font-feature-settings: "tnum"; }
     .album-art { border-radius: 9px; background-color: #273338; }
     .row-art { border-radius: 5px; background-color: #273338; }
+    .visualizer { background-color: #273338; border-radius: 8px; }
     .player-bar { background-color: #222e32; border-top: 1px solid #344248; padding: 2px 16px; }
     .now-title { font-weight: 700; font-size: 14px; }
     .now-subtitle { font-size: 12px; color: #aeb5bd; }
@@ -1030,6 +1089,7 @@ fn apply_player_state(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, player: PlayerSta
         let mut st = state.borrow_mut();
         st.playing = player.state == "playing";
         st.duration_ms = player.duration_ms;
+        st.device = player.device.clone().unwrap_or_default();
         let changed = st.current.as_ref().map(|track| track.id)
             != player.track.as_ref().map(|track| track.id);
         st.current = player.track.clone();
@@ -1225,6 +1285,163 @@ fn rescan_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         );
     }
     set_status(ui, &format!("Rescanning {count} folder(s)"));
+}
+
+fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let window = gtk::Window::builder()
+        .title("Bellatrix settings")
+        .transient_for(&ui.window)
+        .modal(true)
+        .default_width(480)
+        .default_height(600)
+        .build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    content.set_margin_top(18);
+    content.set_margin_bottom(18);
+    content.set_margin_start(18);
+    content.set_margin_end(18);
+
+    let appearance = gtk::Label::new(Some("APPEARANCE"));
+    appearance.set_xalign(0.0);
+    appearance.add_css_class("section-title");
+    content.append(&appearance);
+    let theme_names = ["PhotoCraft", "Ant", "Light", "Dark", "Sweet", "Custom"];
+    let theme_drop = gtk::DropDown::from_strings(&theme_names);
+    let palette = theme::current();
+    let selected_theme = if palette.bg.eq_ignore_ascii_case(&theme::photocraft().bg) {
+        0
+    } else if palette.bg.eq_ignore_ascii_case(&theme::ant().bg) {
+        1
+    } else if palette.bg.eq_ignore_ascii_case(&theme::ant_light().bg) {
+        2
+    } else if palette.bg.eq_ignore_ascii_case(&theme::sweet().bg) {
+        4
+    } else {
+        5
+    };
+    theme_drop.set_selected(selected_theme);
+    let theme_note = gtk::Label::new(Some(
+        "PhotoCraft, Ant, Light, Dark and Sweet are built in. Custom uses ~/.config/sirius-audio/theme.json.",
+    ));
+    theme_note.set_xalign(0.0);
+    theme_note.set_wrap(true);
+    theme_note.add_css_class("dim");
+    content.append(&theme_drop);
+    content.append(&theme_note);
+    {
+        let u = ui.clone();
+        theme_drop.connect_selected_notify(move |drop| {
+            let spec = match drop.selected() {
+                0 => "photocraft",
+                1 => "ant",
+                2 => "light",
+                3 => "dark",
+                4 => "sweet",
+                _ => "custom",
+            };
+            if spec != "custom" {
+                let _ = theme::save_builtin(spec);
+            }
+            if theme::set_theme(spec) {
+                let manager = adw::StyleManager::default();
+                if spec == "light" {
+                    manager.set_color_scheme(adw::ColorScheme::ForceLight);
+                } else if spec != "custom" {
+                    manager.set_color_scheme(adw::ColorScheme::ForceDark);
+                }
+                install_css();
+                u.visualizer.queue_draw();
+                set_status(&u, &format!("Theme set to {spec}"));
+            } else {
+                set_status(&u, "Could not load that theme");
+            }
+        });
+    }
+
+    let device_heading = gtk::Label::new(Some("OUTPUT DEVICE"));
+    device_heading.set_xalign(0.0);
+    device_heading.add_css_class("section-title");
+    content.append(&device_heading);
+    let client = state.borrow().client.clone();
+    let devices = client
+        .call::<PlayerDevicesResult>("player.devices", &PlayerDevicesParams {})
+        .map(|result| result.devices)
+        .unwrap_or_default();
+    let device_names: Vec<String> = if devices.is_empty() {
+        vec!["No output devices".into()]
+    } else {
+        devices.iter().map(|device| device.name.clone()).collect()
+    };
+    let device_model: Vec<&str> = device_names.iter().map(String::as_str).collect();
+    let device_drop = gtk::DropDown::from_strings(&device_model);
+    let device_ids: Vec<String> = devices.iter().map(|device| device.id.clone()).collect();
+    let current_device = state.borrow().device.clone();
+    let selected_device = devices
+        .iter()
+        .position(|device| device.id == current_device || device.name == current_device)
+        .unwrap_or(0) as u32;
+    device_drop.set_selected(selected_device);
+    device_drop.set_sensitive(!devices.is_empty());
+    if !devices.is_empty() {
+        let s = state.clone();
+        device_drop.connect_selected_notify(move |drop| {
+            if let Some(id) = device_ids.get(drop.selected() as usize) {
+                let client = s.borrow().client.clone();
+                let _: Result<serde_json::Value, _> = client.call(
+                    "player.set_device",
+                    &PlayerSetDeviceParams { id: id.clone() },
+                );
+                s.borrow_mut().device = id.clone();
+            }
+        });
+    }
+    let device_note = gtk::Label::new(Some("The selected output device is persisted by the daemon."));
+    device_note.set_xalign(0.0);
+    device_note.set_wrap(true);
+    device_note.add_css_class("dim");
+    content.append(&device_drop);
+    content.append(&device_note);
+
+    let crossfade_heading = gtk::Label::new(Some("CROSSFADE"));
+    crossfade_heading.set_xalign(0.0);
+    crossfade_heading.add_css_class("section-title");
+    content.append(&crossfade_heading);
+    let crossfade = client
+        .call::<PlayerCrossfadeResult>("player.crossfade", &PlayerCrossfadeParams {})
+        .map(|result| result.crossfade_ms)
+        .unwrap_or(0);
+    let crossfade_scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 12_000.0, 100.0);
+    crossfade_scale.set_draw_value(false);
+    crossfade_scale.set_hexpand(true);
+    crossfade_scale.set_value(crossfade as f64);
+    let crossfade_label = gtk::Label::new(Some(&format!(
+        "{crossfade} ms · 0 ms is gapless"
+    )));
+    crossfade_label.set_xalign(0.0);
+    crossfade_label.add_css_class("dim");
+    {
+        let s = state.clone();
+        let label = crossfade_label.clone();
+        crossfade_scale.connect_value_changed(move |scale| {
+            let ms = scale.value().round() as i64;
+            label.set_text(&format!("{ms} ms · 0 ms is gapless"));
+            let client = s.borrow().client.clone();
+            let _: Result<serde_json::Value, _> = client.call_value(
+                "player.set_crossfade",
+                serde_json::json!({ "crossfade_ms": ms }),
+            );
+        });
+    }
+    content.append(&crossfade_scale);
+    content.append(&crossfade_label);
+
+    let close = gtk::Button::with_label("Close");
+    close.set_halign(gtk::Align::End);
+    let w = window.clone();
+    close.connect_clicked(move |_| w.close());
+    content.append(&close);
+    window.set_child(Some(&content));
+    window.present();
 }
 
 fn open_tag_editor(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
@@ -2175,6 +2392,7 @@ fn wire_sidebar(
     rescan_button: &gtk::Button,
     create_playlist_button: &gtk::Button,
     duplicates_button: &gtk::Button,
+    settings_button: &gtk::Button,
 ) {
     let u = ui.clone();
     let s = state.clone();
@@ -2200,6 +2418,9 @@ fn wire_sidebar(
     let u = ui.clone();
     let s = state.clone();
     duplicates_button.connect_clicked(move |_| open_duplicates(&u, &s));
+    let u = ui.clone();
+    let s = state.clone();
+    settings_button.connect_clicked(move |_| open_settings(&u, &s));
 }
 
 fn wire_player(
@@ -2310,6 +2531,20 @@ fn wire_events(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, events: Receiver<Event>)
                     refresh_playlists(&ui, &state);
                 }
                 "queue.changed" => refresh_queue(&ui, &state),
+                "visualizer.bands" => {
+                    if let Some(values) = event
+                        .params
+                        .get("bands")
+                        .and_then(serde_json::Value::as_array)
+                    {
+                        *ui.visualizer_bands.borrow_mut() = values
+                            .iter()
+                            .filter_map(serde_json::Value::as_f64)
+                            .map(|value| value as f32)
+                            .collect();
+                        ui.visualizer.queue_draw();
+                    }
+                }
                 "scan" => {
                     let scan_state = event
                         .params
