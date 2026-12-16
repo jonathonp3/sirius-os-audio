@@ -1,38 +1,37 @@
+use std::cell::RefCell;
 use std::collections::HashSet;
-use std::io::Write;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::rc::Rc;
 use std::sync::mpsc::Receiver;
-use std::sync::Arc;
 use std::time::Duration;
 
-use eframe::egui;
-use egui::{Color32, CornerRadius, RichText, Vec2};
+use glib::ControlFlow;
+use gtk4 as gtk;
+use gtk4::gdk;
+use libadwaita as adw;
+use adw::prelude::*;
+
 use sirius_audio_client::Client;
 use sirius_audio_protocol::library::{
-    ArtParams, ArtResult, CleanupResult, Cover, DeleteTracksParams, DeleteTracksResult,
-    DuplicatesResult, LibraryRoot, LibraryRootsResult, RemoveRootParams, TagFailure, TagFields,
-    UpdateTagsParams, UpdateTagsResult,
+    AddRootParams, ArtParams, ArtResult, LibraryRootsResult,
 };
 use sirius_audio_protocol::methods::{ScanParams, SearchParams, SearchResult, Track};
 use sirius_audio_protocol::player::{
-    AudioDevice, PlayerCrossfadeParams, PlayerCrossfadeResult, PlayerDevicesParams,
-    PlayerDevicesResult, PlayerPlayParams, PlayerSetDeviceParams, PlayerSetDeviceResult,
-    PlayerStateParams, PlayerStateResult, PlayerVolumeParams,
+    PlayerPlayParams, PlayerStateParams, PlayerStateResult, PlayerVolumeParams,
 };
 use sirius_audio_protocol::playlist::{
-    PlaylistAddParams, PlaylistAddResult, PlaylistCreateParams, PlaylistCreateResult,
-    PlaylistDeleteParams, PlaylistEntry, PlaylistExportParams, PlaylistExportResult,
-    PlaylistGetParams, PlaylistGetResult, PlaylistListResult, PlaylistRemoveParams,
-    PlaylistRemoveResult, PlaylistRenameParams, PlaylistReorderParams, PlaylistSummary,
+    PlaylistAddParams, PlaylistCreateParams, PlaylistCreateResult, PlaylistDeleteParams,
+    PlaylistEntry, PlaylistGetParams, PlaylistGetResult, PlaylistListResult, PlaylistRemoveParams,
+    PlaylistRenameParams, PlaylistSummary,
 };
 use sirius_audio_protocol::queue::{
-    QueueAddParams, QueueGetResult, QueueItem, QueueReorderParams, QueueSetShuffleParams,
+    QueueAddParams, QueueClearParams, QueueGetResult, QueueItem,
 };
-use sirius_audio_protocol::visualizer::{VisualizerSubscribeParams, VisualizerSubscribeResult};
 use sirius_audio_protocol::{EmptyParams, Event};
 use sirius_audio_theme as theme;
+
+mod browse;
+use browse::{filter_and_sort, range_ids, selected_visible, SearchField, SortKey};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
@@ -41,2439 +40,1325 @@ enum View {
     Playlist,
 }
 
-enum RowAction {
-    Play(i64),
-    Toggle(i64),
-    Move(usize, i32),
-    RemovePlaylistEntry(i64),
-    MovePlaylist(usize, i32),
-    EditTags(i64),
-    AddToPlaylist(i64, i64),
-    AddSelectedToPlaylist,
-}
-
-enum CoverEdit {
-    Keep,
-    Remove,
-    Set(String),
-}
-
-struct TagEditor {
-    open: bool,
-    track_ids: Vec<i64>,
-    title: String,
-    artist: String,
-    album: String,
-    album_artist: String,
-    track_no: String,
-    disc_no: String,
-    year: String,
-    genre: String,
-    dirty: [bool; 8],
-    mixed: [bool; 8],
-    cover: CoverEdit,
-    error: Option<String>,
-    failures: Vec<TagFailure>,
-}
-
-struct Bellatrix {
-    client: Option<Client>,
-    error: Option<String>,
+struct State {
+    client: Client,
+    library: Vec<Track>,
+    visible: Vec<Track>,
     view: View,
-    search: String,
-    tracks: Vec<Track>,
-    library_total: i64,
-    library_loaded: bool,
-    library_dirty: bool,
-    library_query: String,
+    playlists: Vec<PlaylistSummary>,
     queue: Vec<QueueItem>,
     current: Option<Track>,
     playing: bool,
-    position_ms: i64,
     duration_ms: i64,
-    seeking: bool,
-    seek_value: i64,
-    seek_grace: u8,
+    position_ms: i64,
     volume: f64,
-    palette: Vec<Color32>,
-    art_path: Option<PathBuf>,
-    art: Option<egui::TextureHandle>,
-    art_id: Option<String>,
-    bands: Vec<f32>,
-    events: Option<Receiver<Event>>,
-    status: String,
     selected: HashSet<i64>,
-    editor: Option<TagEditor>,
-    playlists: Vec<PlaylistSummary>,
+    selection_anchor: Option<i64>,
+    selection_focus: Option<i64>,
+    selection_order: Vec<i64>,
+    selection_target: Option<i64>,
+    suppress_target: bool,
     selected_playlist: Option<i64>,
-    playlist_target: Option<i64>,
+    playlist_name: String,
     playlist_entries: Vec<PlaylistEntry>,
-    new_playlist: String,
-    rename_playlist: Option<(i64, String)>,
-    confirm_delete: Option<i64>,
-    scanning: bool,
-    scan_state: String,
-    scan_files: i64,
-    scan_added: i64,
-    scan_errors: i64,
-    settings_open: bool,
-    devices: Vec<AudioDevice>,
-    device: String,
-    roots: Vec<LibraryRoot>,
-    crossfade_ms: i64,
-    shuffle: bool,
-    duplicates: Option<DuplicatesResult>,
-    delete_duplicate_files: bool,
-    tray_available: bool,
-    hidden_for_tray: bool,
-    tray_show_pending: Arc<AtomicBool>,
-    zoom: f32,
-    theme_choice: String,
-    last_window_size: (i32, i32),
-    window_size_check: f64,
-    confirm_reset: bool,
+    search: String,
+    search_field: SearchField,
+    sort: SortKey,
+    sort_ascending: bool,
+    seeking: bool,
+    seek_grace: u8,
+    art_id: Option<String>,
 }
 
-impl Bellatrix {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let mut app = Self {
-            client: None,
-            error: None,
-            view: View::Library,
-            search: String::new(),
-            tracks: Vec::new(),
-            library_total: 0,
-            library_loaded: false,
-            library_dirty: false,
-            library_query: String::new(),
-            queue: Vec::new(),
-            current: None,
-            playing: false,
-            position_ms: 0,
-            duration_ms: 0,
-            seeking: false,
-            seek_value: 0,
-            seek_grace: 0,
-            volume: 0.8,
-            palette: Vec::new(),
-            art_path: None,
-            art: None,
-            art_id: None,
-            bands: Vec::new(),
-            events: None,
-            status: String::new(),
-            selected: HashSet::new(),
-            editor: None,
-            playlists: Vec::new(),
-            selected_playlist: None,
-            playlist_target: None,
-            playlist_entries: Vec::new(),
-            new_playlist: String::new(),
-            rename_playlist: None,
-            confirm_delete: None,
-            scanning: false,
-            scan_state: String::new(),
-            scan_files: 0,
-            scan_added: 0,
-            scan_errors: 0,
-            settings_open: false,
-            devices: Vec::new(),
-            device: String::new(),
-            roots: Vec::new(),
-            crossfade_ms: 0,
-            shuffle: false,
-            duplicates: None,
-            delete_duplicate_files: false,
-            tray_available: false,
-            hidden_for_tray: false,
-            tray_show_pending: Arc::new(AtomicBool::new(false)),
-            zoom: 1.0,
-            theme_choice: sirius_audio_theme::current_name(),
-            last_window_size: load_window_size().unwrap_or((1280, 820)),
-            window_size_check: 0.0,
-            confirm_reset: false,
-        };
-        let (tray_sender, tray_receiver) = std::sync::mpsc::channel();
-        app.tray_available = sirius_audio_tray::spawn(
-            "sirius-audio-bellatrix",
-            "Bellatrix",
-            "org.siriusos.Bellatrix",
-            tray_sender.clone(),
-        );
-        acquire_instance(tray_sender);
-        let tray_ctx = cc.egui_ctx.clone();
-        let show_pending = app.tray_show_pending.clone();
-        std::thread::spawn(move || {
-            while let Ok(action) = tray_receiver.recv() {
-                match action {
-                    sirius_audio_tray::Action::Show => {
-                        show_pending.store(true, Ordering::SeqCst);
-                        tray_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                        tray_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                        tray_ctx.request_repaint();
-                    }
-                    sirius_audio_tray::Action::Hide => {
-                        tray_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                    }
-                    sirius_audio_tray::Action::Quit => {
-                        if let Ok(client) = Client::connect_default() {
-                            let _: Result<serde_json::Value, _> =
-                                client.call_value("system.shutdown", serde_json::json!({}));
-                        }
-                        std::process::exit(0);
-                    }
-                }
-            }
-        });
-        app.configure_style(&cc.egui_ctx);
-        match Client::connect_default() {
-            Ok(client) => {
-                app.events = Some(client.subscribe());
-                app.client = Some(client);
-                app.refresh();
-                app.load_settings();
-                app.subscribe_visualizer();
-            }
-            Err(error) => app.error = Some(format!("Cannot connect to the daemon: {error}")),
-        }
-        app
-    }
+struct Ui {
+    window: adw::ApplicationWindow,
+    stack: gtk::Stack,
+    nav_library: gtk::Button,
+    nav_queue: gtk::Button,
+    sidebar_playlists: gtk::ListBox,
+    new_playlist_entry: gtk::Entry,
+    search_entry: gtk::SearchEntry,
+    field_drop: gtk::DropDown,
+    sort_drop: gtk::DropDown,
+    sort_dir: gtk::Button,
+    result_label: gtk::Label,
+    selection_label: gtk::Label,
+    playlist_drop: gtk::DropDown,
+    add_selected: gtk::Button,
+    library_list: gtk::ListBox,
+    library_rows: RefCell<Vec<(gtk::ListBoxRow, i64)>>,
+    playlist_title: gtk::Label,
+    playlist_count: gtk::Label,
+    playlist_entries_list: gtk::ListBox,
+    queue_list: gtk::ListBox,
+    queue_count: gtk::Label,
+    art: gtk::Picture,
+    title: gtk::Label,
+    artist: gtk::Label,
+    album: gtk::Label,
+    play_button: gtk::Button,
+    progress: gtk::Scale,
+    elapsed: gtk::Label,
+    remaining: gtk::Label,
+    volume: gtk::Scale,
+    status: gtk::Label,
+}
 
-    fn configure_style(&self, ctx: &egui::Context) {
-        let palette = theme::current();
-        let mix = |from: Color32, to: Color32, amount: f32| -> Color32 {
-            let blend =
-                |a: u8, b: u8| (a as f32 * (1.0 - amount) + b as f32 * amount).round() as u8;
-            Color32::from_rgb(
-                blend(from.r(), to.r()),
-                blend(from.g(), to.g()),
-                blend(from.b(), to.b()),
+fn main() -> glib::ExitCode {
+    if std::env::args().any(|arg| arg == "--version") {
+        println!("bellatrix {}", env!("CARGO_PKG_VERSION"));
+        return glib::ExitCode::SUCCESS;
+    }
+    let app = adw::Application::builder()
+        .application_id("org.siriusos.Bellatrix")
+        .build();
+    app.connect_activate(activate);
+    app.run()
+}
+
+fn activate(app: &adw::Application) {
+    if let Some(window) = app
+        .windows()
+        .into_iter()
+        .find(|window| window.title().is_some_and(|title| title.as_str() == "Bellatrix"))
+    {
+        window.present();
+        return;
+    }
+    build_ui(app);
+}
+
+fn build_ui(app: &adw::Application) {
+    let client = match Client::connect_default() {
+        Ok(client) => client,
+        Err(error) => {
+            show_error(&format!(
+                "Cannot connect to the Sirius Audio daemon.\n\n{error}"
+            ));
+            return;
+        }
+    };
+    let library = load_library(&client).unwrap_or_default();
+    let mut initial = State {
+        client: client.clone(),
+        library,
+        visible: Vec::new(),
+        view: View::Library,
+        playlists: Vec::new(),
+        queue: Vec::new(),
+        current: None,
+        playing: false,
+        duration_ms: 0,
+        position_ms: 0,
+        volume: 0.8,
+        selected: HashSet::new(),
+        selection_anchor: None,
+        selection_focus: None,
+        selection_order: Vec::new(),
+        selection_target: None,
+        suppress_target: false,
+        selected_playlist: None,
+        playlist_name: String::new(),
+        playlist_entries: Vec::new(),
+        search: String::new(),
+        search_field: SearchField::All,
+        sort: SortKey::Album,
+        sort_ascending: true,
+        seeking: false,
+        seek_grace: 0,
+        art_id: None,
+    };
+    recompute_visible(&mut initial);
+    let state = Rc::new(RefCell::new(initial));
+
+    install_css();
+    let window = adw::ApplicationWindow::builder()
+        .application(app)
+        .title("Bellatrix")
+        .default_width(1280)
+        .default_height(820)
+        .build();
+    window.set_size_request(1060, 680);
+
+    let header = adw::HeaderBar::new();
+    let title = adw::WindowTitle::new("Bellatrix", "Sirius Audio library");
+    header.set_title_widget(Some(&title));
+    let refresh_button = gtk::Button::with_label("Refresh");
+    header.pack_end(&refresh_button);
+
+    let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    sidebar.add_css_class("sidebar");
+    sidebar.set_size_request(250, -1);
+    let nav_library = gtk::Button::with_label("Library");
+    nav_library.add_css_class("nav-button");
+    let nav_queue = gtk::Button::with_label("Queue");
+    nav_queue.add_css_class("nav-button");
+    sidebar.append(&nav_library);
+    sidebar.append(&nav_queue);
+
+    let playlists_heading = gtk::Label::new(Some("Playlists"));
+    playlists_heading.set_xalign(0.0);
+    playlists_heading.add_css_class("section-title");
+    sidebar.append(&playlists_heading);
+    let new_playlist_entry = gtk::Entry::new();
+    new_playlist_entry.set_placeholder_text(Some("New playlist"));
+    let create_playlist_button = gtk::Button::with_label("Create playlist");
+    let new_playlist_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    new_playlist_row.append(&new_playlist_entry);
+    new_playlist_row.append(&create_playlist_button);
+    sidebar.append(&new_playlist_row);
+    let sidebar_playlists = gtk::ListBox::new();
+    sidebar_playlists.set_selection_mode(gtk::SelectionMode::None);
+    sidebar_playlists.add_css_class("playlist-list");
+    let playlist_scroll = gtk::ScrolledWindow::new();
+    playlist_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    playlist_scroll.set_vexpand(true);
+    playlist_scroll.set_child(Some(&sidebar_playlists));
+    sidebar.append(&playlist_scroll);
+    let add_folder_button = gtk::Button::with_label("Add music folder");
+    let rescan_button = gtk::Button::with_label("Rescan library");
+    sidebar.append(&add_folder_button);
+    sidebar.append(&rescan_button);
+    let status = gtk::Label::new(Some("Connected to Sirius Audio"));
+    status.set_xalign(0.0);
+    status.set_wrap(true);
+    status.add_css_class("status");
+    sidebar.append(&status);
+
+    let stack = gtk::Stack::new();
+    stack.set_hexpand(true);
+    stack.set_vexpand(true);
+
+    let library_page = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    library_page.add_css_class("library-page");
+    let search_entry = gtk::SearchEntry::new();
+    search_entry.set_placeholder_text(Some("Search title, artist, album, year, genre"));
+    search_entry.set_hexpand(true);
+    let field_drop = gtk::DropDown::from_strings(&SearchField::LABELS);
+    field_drop.set_tooltip_text(Some("Search field"));
+    let sort_drop = gtk::DropDown::from_strings(&SortKey::LABELS);
+    sort_drop.set_tooltip_text(Some("Sort search results by"));
+    let sort_dir = gtk::Button::from_icon_name("view-sort-ascending-symbolic");
+    sort_dir.set_tooltip_text(Some("Sort direction"));
+    let search_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    search_row.append(&search_entry);
+    search_row.append(&field_drop);
+    search_row.append(&sort_drop);
+    search_row.append(&sort_dir);
+    library_page.append(&search_row);
+
+    let result_label = gtk::Label::new(None);
+    result_label.set_xalign(0.0);
+    result_label.add_css_class("dim");
+    let selection_label = gtk::Label::new(Some("0 selected of 0 visible"));
+    selection_label.set_xalign(0.0);
+    selection_label.set_hexpand(true);
+    selection_label.add_css_class("dim");
+    let select_all = gtk::Button::with_label("Select visible");
+    let clear_selection = gtk::Button::with_label("Clear");
+    let selection_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    selection_row.append(&result_label);
+    selection_row.append(&selection_label);
+    selection_row.append(&select_all);
+    selection_row.append(&clear_selection);
+    library_page.append(&selection_row);
+
+    let playlist_drop = gtk::DropDown::from_strings(&["No playlists"]);
+    playlist_drop.set_tooltip_text(Some("Playlist to add selected tracks to"));
+    playlist_drop.set_sensitive(false);
+    let add_selected = gtk::Button::with_label("Add selected");
+    add_selected.set_sensitive(false);
+    let add_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let add_label = gtk::Label::new(Some("Add selected to"));
+    add_label.add_css_class("dim");
+    add_row.append(&add_label);
+    add_row.append(&playlist_drop);
+    add_row.append(&add_selected);
+    library_page.append(&add_row);
+
+    library_page.append(&library_header_row());
+    let library_list = gtk::ListBox::new();
+    library_list.set_selection_mode(gtk::SelectionMode::None);
+    library_list.set_focusable(true);
+    library_list.add_css_class("track-list");
+    let library_scroll = gtk::ScrolledWindow::new();
+    library_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    library_scroll.set_vexpand(true);
+    library_scroll.set_child(Some(&library_list));
+    library_page.append(&library_scroll);
+    stack.add_named(&library_page, Some("library"));
+
+    let playlist_page = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    playlist_page.add_css_class("library-page");
+    let playlist_title = gtk::Label::new(Some("No playlist selected"));
+    playlist_title.set_xalign(0.0);
+    playlist_title.add_css_class("page-title");
+    let playlist_count = gtk::Label::new(None);
+    playlist_count.set_xalign(0.0);
+    playlist_count.add_css_class("dim");
+    let play_playlist = gtk::Button::with_label("Play all");
+    let rename_playlist = gtk::Button::with_label("Rename");
+    let delete_playlist = gtk::Button::with_label("Delete");
+    delete_playlist.add_css_class("destructive-action");
+    let playlist_actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    playlist_actions.append(&play_playlist);
+    playlist_actions.append(&rename_playlist);
+    playlist_actions.append(&delete_playlist);
+    playlist_page.append(&playlist_title);
+    playlist_page.append(&playlist_count);
+    playlist_page.append(&playlist_actions);
+    let playlist_entries_list = gtk::ListBox::new();
+    playlist_entries_list.set_selection_mode(gtk::SelectionMode::None);
+    playlist_entries_list.add_css_class("track-list");
+    let playlist_scroll = gtk::ScrolledWindow::new();
+    playlist_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    playlist_scroll.set_vexpand(true);
+    playlist_scroll.set_child(Some(&playlist_entries_list));
+    playlist_page.append(&playlist_scroll);
+    stack.add_named(&playlist_page, Some("playlist"));
+
+    let queue_page = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    queue_page.add_css_class("library-page");
+    let queue_heading = gtk::Label::new(Some("Queue"));
+    queue_heading.set_xalign(0.0);
+    queue_heading.add_css_class("page-title");
+    let queue_count = gtk::Label::new(None);
+    queue_count.set_xalign(0.0);
+    queue_count.add_css_class("dim");
+    let clear_queue = gtk::Button::with_label("Clear queue");
+    let queue_header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    queue_header.append(&queue_heading);
+    queue_header.append(&queue_count);
+    queue_header.append(&clear_queue);
+    queue_page.append(&queue_header);
+    let queue_list = gtk::ListBox::new();
+    queue_list.set_selection_mode(gtk::SelectionMode::None);
+    queue_list.add_css_class("track-list");
+    let queue_scroll = gtk::ScrolledWindow::new();
+    queue_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    queue_scroll.set_vexpand(true);
+    queue_scroll.set_child(Some(&queue_list));
+    queue_page.append(&queue_scroll);
+    stack.add_named(&queue_page, Some("queue"));
+
+    let art = gtk::Picture::new();
+    art.set_size_request(64, 64);
+    art.set_content_fit(gtk::ContentFit::Cover);
+    art.set_can_shrink(false);
+    art.add_css_class("album-art");
+    let title = gtk::Label::new(Some("Nothing playing"));
+    title.set_xalign(0.0);
+    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    title.add_css_class("now-title");
+    let artist = gtk::Label::new(Some("Choose a track from the library"));
+    artist.set_xalign(0.0);
+    artist.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    artist.add_css_class("now-subtitle");
+    let album = gtk::Label::new(None);
+    album.set_xalign(0.0);
+    album.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    album.add_css_class("now-album");
+    let info = gtk::Box::new(gtk::Orientation::Vertical, 1);
+    info.set_size_request(220, -1);
+    info.append(&title);
+    info.append(&artist);
+    info.append(&album);
+
+    let previous = gtk::Button::from_icon_name("media-skip-backward-symbolic");
+    let play_button = gtk::Button::from_icon_name("media-playback-start-symbolic");
+    play_button.add_css_class("play-button");
+    let next = gtk::Button::from_icon_name("media-skip-forward-symbolic");
+    let transport = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    transport.append(&previous);
+    transport.append(&play_button);
+    transport.append(&next);
+    previous.add_css_class("transport");
+    next.add_css_class("transport");
+
+    let progress = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 1.0);
+    progress.set_draw_value(false);
+    progress.set_hexpand(true);
+    progress.set_sensitive(false);
+    let elapsed = gtk::Label::new(Some("0:00"));
+    elapsed.add_css_class("time");
+    let remaining = gtk::Label::new(Some("0:00"));
+    remaining.add_css_class("time");
+    let progress_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    progress_row.set_hexpand(true);
+    progress_row.append(&elapsed);
+    progress_row.append(&progress);
+    progress_row.append(&remaining);
+    let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.01);
+    volume.set_draw_value(false);
+    volume.set_size_request(130, -1);
+    volume.set_value(0.8);
+    let volume_icon = gtk::Image::from_icon_name("audio-volume-medium-symbolic");
+    let volume_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    volume_row.append(&volume_icon);
+    volume_row.append(&volume);
+
+    let player_bar = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    player_bar.add_css_class("player-bar");
+    player_bar.append(&art);
+    player_bar.append(&info);
+    player_bar.append(&transport);
+    player_bar.append(&progress_row);
+    player_bar.append(&volume_row);
+
+    let main_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    main_row.set_hexpand(true);
+    main_row.set_vexpand(true);
+    main_row.append(&sidebar);
+    main_row.append(&stack);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    root.set_hexpand(true);
+    root.set_vexpand(true);
+    root.append(&main_row);
+    root.append(&player_bar);
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(&root));
+    window.set_content(Some(&toolbar));
+
+    let ui = Rc::new(Ui {
+        window: window.clone(),
+        stack,
+        nav_library,
+        nav_queue,
+        sidebar_playlists,
+        new_playlist_entry,
+        search_entry,
+        field_drop,
+        sort_drop,
+        sort_dir,
+        result_label,
+        selection_label,
+        playlist_drop,
+        add_selected,
+        library_list,
+        library_rows: RefCell::new(Vec::new()),
+        playlist_title,
+        playlist_count,
+        playlist_entries_list,
+        queue_list,
+        queue_count,
+        art,
+        title,
+        artist,
+        album,
+        play_button: play_button.clone(),
+        progress,
+        elapsed,
+        remaining,
+        volume,
+        status,
+    });
+
+    wire_navigation(&ui, &state);
+    wire_library(&ui, &state, &select_all, &clear_selection);
+    wire_playlists(
+        &ui,
+        &state,
+        &play_playlist,
+        &rename_playlist,
+        &delete_playlist,
+    );
+    wire_queue(&ui, &state, &clear_queue);
+    wire_player(&ui, &state, &previous, &next, &play_button);
+    wire_sidebar(
+        &ui,
+        &state,
+        &window,
+        &refresh_button,
+        &add_folder_button,
+        &rescan_button,
+        &create_playlist_button,
+    );
+    wire_events(
+        &ui,
+        &state,
+        state.borrow().client.subscribe(),
+    );
+
+    refresh_playlists(&ui, &state);
+    refresh_queue(&ui, &state);
+    refresh_player(&ui, &state);
+    render_library(&ui, &state);
+    choose_view(&ui, &state, View::Library);
+    window.present();
+}
+
+fn install_css() {
+    let palette = theme::current();
+    let css = r#"
+    window, .background { background-color: #1e282c; color: #c3c7d1; }
+    headerbar { background-color: #1e282c; border-bottom: 1px solid #344248; box-shadow: none; }
+    .sidebar { background-color: #222e32; border-right: 1px solid #344248; padding: 14px; }
+    .library-page { padding: 18px; background-color: #1e282c; }
+    .page-title { font-size: 22px; font-weight: 800; }
+    .section-title { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #8b99a0; }
+    .dim { font-size: 11px; color: #8b99a0; }
+    .status { font-size: 11px; color: #6f7d84; padding-top: 4px; }
+    .nav-button { background: transparent; border: none; box-shadow: none; padding: 8px 10px; }
+    .nav-button.active { background-color: alpha(#76a7a7, 0.24); }
+    .playlist-list, .track-list { background: transparent; }
+    .playlist-row { padding: 6px 8px; border-radius: 7px; }
+    .playlist-row:hover, .track-row:hover { background-color: alpha(#76a7a7, 0.08); }
+    .playlist-row.selected, .track-row.selected { background-color: alpha(#76a7a7, 0.30); }
+    .track-row { padding: 7px 10px; border-radius: 8px; }
+    .column-header { padding: 0 10px 4px 10px; color: #6f7d84; font-size: 11px; font-weight: 700; }
+    .row-title { font-weight: 600; font-size: 13px; }
+    .row-artist { font-size: 11px; color: #8b99a0; }
+    .row-meta { font-size: 11px; color: #8b99a0; }
+    .row-time { font-size: 11px; color: #6f7d84; font-feature-settings: "tnum"; }
+    .album-art { border-radius: 9px; background-color: #273338; }
+    .player-bar { background-color: #222e32; border-top: 1px solid #344248; padding: 10px 16px; }
+    .now-title { font-weight: 700; font-size: 14px; }
+    .now-subtitle { font-size: 12px; color: #aeb5bd; }
+    .now-album { font-size: 11px; color: #8b99a0; }
+    .time { font-size: 11px; color: #8b99a0; font-feature-settings: "tnum"; }
+    .transport { background: transparent; border: none; box-shadow: none; min-width: 38px; min-height: 38px; }
+    .play-button { min-width: 46px; min-height: 46px; border-radius: 23px; background-color: #76a7a7; color: #0f1e20; }
+    "#;
+    let css = css
+        .replace("#1e282c", &palette.bg)
+        .replace("#222e32", &palette.base)
+        .replace("#273338", &palette.panel)
+        .replace("#344248", &palette.border)
+        .replace("#c3c7d1", &palette.text)
+        .replace("#aeb5bd", &palette.text_soft)
+        .replace("#8b99a0", &palette.muted)
+        .replace("#6f7d84", &palette.muted_dim)
+        .replace("#76a7a7", &palette.accent)
+        .replace("#0f1e20", &palette.accent_fg);
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(&css);
+    if let Some(display) = gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+}
+
+fn show_error(message: &str) {
+    let window = gtk::Window::builder().title("Bellatrix").build();
+    let label = gtk::Label::new(Some(message));
+    label.set_wrap(true);
+    label.set_margin_top(24);
+    label.set_margin_bottom(24);
+    label.set_margin_start(24);
+    label.set_margin_end(24);
+    window.set_child(Some(&label));
+    window.present();
+}
+
+fn load_library(client: &Client) -> Result<Vec<Track>, String> {
+    let mut tracks = Vec::new();
+    let mut offset = 0;
+    loop {
+        let result = client
+            .call::<SearchResult>(
+                "library.search",
+                &SearchParams {
+                    query: String::new(),
+                    limit: Some(500),
+                    offset: Some(offset),
+                },
             )
-        };
-        let panel = rgb(palette.panel_rgb());
-        let base = rgb(palette.base_rgb());
-        let border = rgb(palette.rgb_hex(&palette.border));
-        let text = rgb(palette.text_rgb());
-        let accent = rgb(palette.accent_rgb());
-        let hover = mix(panel, text, 0.10);
-        let pressed = mix(panel, text, 0.20);
-        let field = mix(panel, base, 0.30);
-
-        let mut visuals = if palette.is_light() {
-            egui::Visuals::light()
-        } else {
-            egui::Visuals::dark()
-        };
-        visuals.panel_fill = rgb(palette.bg_rgb());
-        visuals.window_fill = rgb(palette.bg_rgb());
-        visuals.extreme_bg_color = field;
-        visuals.code_bg_color = base;
-        visuals.faint_bg_color = panel;
-        visuals.window_stroke = egui::Stroke::new(1.0_f32, border);
-        visuals.window_corner_radius = egui::CornerRadius::same(4);
-        visuals.menu_corner_radius = egui::CornerRadius::same(4);
-        visuals.selection.bg_fill = accent;
-        visuals.selection.stroke = egui::Stroke::new(1.0_f32, rgb(palette.accent_fg_rgb()));
-        visuals.hyperlink_color = accent;
-        visuals.error_fg_color = rgb(palette.danger_rgb());
-        visuals.button_frame = true;
-        visuals.collapsing_header_frame = false;
-        visuals.striped = false;
-        visuals.slider_trailing_fill = true;
-        visuals.override_text_color = Some(text);
-
-        let radius = egui::CornerRadius::same(4);
-        visuals.widgets.noninteractive.bg_fill = panel;
-        visuals.widgets.noninteractive.weak_bg_fill = panel;
-        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, border);
-        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, text);
-        visuals.widgets.noninteractive.corner_radius = radius;
-        visuals.widgets.inactive.bg_fill = panel;
-        visuals.widgets.inactive.weak_bg_fill = panel;
-        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, border);
-        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, text);
-        visuals.widgets.inactive.corner_radius = radius;
-        visuals.widgets.hovered.bg_fill = hover;
-        visuals.widgets.hovered.weak_bg_fill = hover;
-        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, accent);
-        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, text);
-        visuals.widgets.hovered.corner_radius = radius;
-        visuals.widgets.active.bg_fill = pressed;
-        visuals.widgets.active.weak_bg_fill = pressed;
-        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, accent);
-        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, text);
-        visuals.widgets.active.corner_radius = radius;
-        visuals.widgets.open.bg_fill = hover;
-        visuals.widgets.open.weak_bg_fill = hover;
-        visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0_f32, accent);
-        visuals.widgets.open.fg_stroke = egui::Stroke::new(1.0_f32, text);
-        visuals.widgets.open.corner_radius = radius;
-        ctx.set_visuals(visuals);
-
-        let mut style = (*ctx.style()).clone();
-        style.spacing.item_spacing = Vec2::new(8.0, 7.0);
-        style.spacing.button_padding = Vec2::new(10.0, 6.0);
-        style.spacing.interact_size = Vec2::new(40.0, 32.0);
-        style.spacing.slider_width = 160.0;
-        style.spacing.slider_rail_height = 4.0;
-        style
-            .text_styles
-            .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
-        style
-            .text_styles
-            .insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
-        style
-            .text_styles
-            .insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
-        style
-            .text_styles
-            .insert(egui::TextStyle::Heading, egui::FontId::proportional(19.0));
-        style
-            .text_styles
-            .insert(egui::TextStyle::Monospace, egui::FontId::monospace(12.0));
-        ctx.set_style(style);
+            .map_err(|error| error.to_string())?;
+        let total = result.total;
+        let received = result.tracks.len() as i64;
+        tracks.extend(result.tracks);
+        offset += 500;
+        if received == 0 || offset >= total {
+            break;
+        }
     }
+    Ok(tracks)
+}
 
-    fn refresh(&mut self) {
-        let Some(client) = self.client.clone() else {
-            return;
-        };
-        let queue: Result<QueueGetResult, _> = client.call("queue.get", &EmptyParams {});
-        if let Ok(queue) = queue {
-            self.shuffle = queue.shuffle;
-            self.queue = queue.items;
-        }
-        let player: Result<PlayerStateResult, _> =
-            client.call("player.state", &PlayerStateParams {});
-        if let Ok(player) = player {
-            self.apply_player(player);
-        }
-        if !self.library_loaded || self.library_dirty || self.library_query != self.search {
-            let mut tracks = Vec::new();
-            let mut total = 0;
-            let mut offset = 0;
-            loop {
-                let search: Result<SearchResult, _> = client.call(
-                    "library.search",
-                    &SearchParams {
-                        query: self.search.clone(),
-                        limit: Some(500),
-                        offset: Some(offset),
-                    },
-                );
-                let Ok(search) = search else { break };
-                total = search.total;
-                tracks.extend(search.tracks);
-                offset += 500;
-                if offset >= total || tracks.len() as i64 >= total {
-                    break;
+fn recompute_visible(state: &mut State) {
+    state.visible = filter_and_sort(
+        &state.library,
+        &state.search,
+        state.search_field,
+        state.sort,
+        state.sort_ascending,
+    );
+    let visible: HashSet<i64> = state.visible.iter().map(|track| track.id).collect();
+    state.selected.retain(|id| visible.contains(id));
+    if state
+        .selection_anchor
+        .is_some_and(|id| !visible.contains(&id))
+    {
+        state.selection_anchor = None;
+    }
+    if state
+        .selection_focus
+        .is_some_and(|id| !visible.contains(&id))
+    {
+        state.selection_focus = None;
+    }
+    state.selection_order = state.visible.iter().map(|track| track.id).collect();
+}
+
+fn library_header_row() -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    row.add_css_class("column-header");
+    let title = gtk::Label::new(Some("Title / Artist"));
+    title.set_hexpand(true);
+    title.set_xalign(0.0);
+    row.append(&title);
+    for (text, width) in [("Album", 20), ("Year", 6), ("Genre", 13), ("Time", 6)] {
+        let label = gtk::Label::new(Some(text));
+        label.set_xalign(0.0);
+        label.set_width_chars(width);
+        label.set_max_width_chars(width);
+        row.append(&label);
+    }
+    row
+}
+
+fn meta_label(text: &str, width: i32) -> gtk::Label {
+    let label = gtk::Label::new(Some(text));
+    label.set_xalign(0.0);
+    label.set_width_chars(width);
+    label.set_max_width_chars(width);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    label.add_css_class("row-meta");
+    label
+}
+
+fn track_row(track: &Track) -> gtk::ListBoxRow {
+    let row = gtk::ListBoxRow::new();
+    row.add_css_class("track-row");
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
+    text.set_hexpand(true);
+    let title = gtk::Label::new(Some(track.title.as_deref().unwrap_or("Untitled")));
+    title.set_xalign(0.0);
+    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    title.add_css_class("row-title");
+    let artist = gtk::Label::new(Some(
+        track.artist.as_deref().unwrap_or("Unknown artist"),
+    ));
+    artist.set_xalign(0.0);
+    artist.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    artist.add_css_class("row-artist");
+    text.append(&title);
+    text.append(&artist);
+    line.append(&text);
+    line.append(&meta_label(
+        track.album.as_deref().unwrap_or("Unknown album"),
+        20,
+    ));
+    line.append(&meta_label(
+        &track
+            .year
+            .map(|year| year.to_string())
+            .unwrap_or_else(|| "—".into()),
+        6,
+    ));
+    line.append(&meta_label(track.genre.as_deref().unwrap_or("—"), 13));
+    let time = meta_label(&format_time(track.duration_ms), 6);
+    time.add_css_class("row-time");
+    line.append(&time);
+    row.set_child(Some(&line));
+    row
+}
+
+fn render_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    clear_list(&ui.library_list);
+    ui.library_rows.borrow_mut().clear();
+    let tracks = state.borrow().visible.clone();
+    if tracks.is_empty() {
+        let row = gtk::ListBoxRow::new();
+        let label = gtk::Label::new(Some("No tracks match the current search"));
+        label.add_css_class("dim");
+        label.set_margin_top(18);
+        label.set_margin_bottom(18);
+        row.set_child(Some(&label));
+        ui.library_list.append(&row);
+    }
+    for track in tracks {
+        let row = track_row(&track);
+        let click = gtk::GestureClick::new();
+        click.set_button(gdk::BUTTON_PRIMARY);
+        let s = state.clone();
+        let u = ui.clone();
+        let track_id = track.id;
+        click.connect_released(move |gesture, n_press, _, _| {
+            if n_press != 1 {
+                return;
+            }
+            let modifiers = gesture.current_event_state();
+            let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
+            let shift = modifiers.contains(gdk::ModifierType::SHIFT_MASK);
+            if shift {
+                let mut st = s.borrow_mut();
+                let order = st.selection_order.clone();
+                let anchor = st.selection_anchor.unwrap_or(track_id);
+                let ids = range_ids(&order, anchor, track_id);
+                if !ids.is_empty() {
+                    st.selected = ids.into_iter().collect();
+                    st.selection_anchor = Some(anchor);
+                    st.selection_focus = Some(track_id);
+                } else {
+                    st.selected.insert(track_id);
+                    st.selection_anchor = Some(track_id);
+                    st.selection_focus = Some(track_id);
                 }
+                drop(st);
+                update_selection_ui(&u, &s);
+                u.library_list.grab_focus();
+            } else if ctrl {
+                let mut st = s.borrow_mut();
+                if !st.selected.remove(&track_id) {
+                    st.selected.insert(track_id);
+                }
+                st.selection_anchor = Some(track_id);
+                st.selection_focus = Some(track_id);
+                drop(st);
+                update_selection_ui(&u, &s);
+                u.library_list.grab_focus();
+            } else {
+                {
+                    let mut st = s.borrow_mut();
+                    st.selected.clear();
+                    st.selected.insert(track_id);
+                    st.selection_anchor = Some(track_id);
+                    st.selection_focus = Some(track_id);
+                }
+                update_selection_ui(&u, &s);
+                play_track(&u, &s, track_id);
+                u.library_list.grab_focus();
             }
-            self.tracks = tracks;
-            self.library_total = total;
-            self.library_loaded = true;
-            self.library_dirty = false;
-            self.library_query = self.search.clone();
-        }
-        if let Ok(result) = client.call::<LibraryRootsResult>("library.roots", &EmptyParams {}) {
-            self.roots = result.roots;
-        }
-        if let Ok(playlists) = client.call::<PlaylistListResult>("playlist.list", &EmptyParams {}) {
-            self.playlists = playlists.playlists;
-            if self.playlist_target.is_none() {
-                self.playlist_target = self
-                    .selected_playlist
-                    .or_else(|| self.playlists.first().map(|playlist| playlist.id));
-            }
-        }
-        if let Some(id) = self.selected_playlist {
-            if let Ok(playlist) =
-                client.call::<PlaylistGetResult>("playlist.get", &PlaylistGetParams { id })
-            {
-                self.playlist_entries = playlist.entries;
-            }
-        }
-    }
-
-    fn select_playlist(&mut self, id: i64) {
-        self.selected_playlist = Some(id);
-        self.playlist_target = Some(id);
-        self.view = View::Playlist;
-        if let Some(client) = self.client.as_ref() {
-            if let Ok(playlist) =
-                client.call::<PlaylistGetResult>("playlist.get", &PlaylistGetParams { id })
-            {
-                self.playlist_entries = playlist.entries;
-            }
-        }
-    }
-
-    fn create_playlist(&mut self) {
-        let name = self.new_playlist.trim().to_string();
-        if name.is_empty() {
-            self.status = "Enter a playlist name first".into();
-            return;
-        }
-        let created = self.client.as_ref().map(|client| {
-            client.call::<PlaylistCreateResult>("playlist.create", &PlaylistCreateParams { name })
         });
-        let Some(created) = created else { return };
-        match created {
-            Ok(created) => {
-                self.new_playlist.clear();
-                self.selected_playlist = Some(created.id);
-                self.playlist_target = Some(created.id);
-                self.refresh();
-                if let Some(client) = self.client.as_ref() {
-                    if let Ok(playlist) = client.call::<PlaylistGetResult>(
-                        "playlist.get",
-                        &PlaylistGetParams { id: created.id },
-                    ) {
-                        self.playlist_entries = playlist.entries;
-                    }
-                }
-                self.status = format!("Created {}", created.name);
-            }
-            Err(error) => self.status = format!("Create failed: {error}"),
+        row.add_controller(click);
+        ui.library_list.append(&row);
+        ui.library_rows.borrow_mut().push((row, track.id));
+    }
+    let order: Vec<i64> = state.borrow().visible.iter().map(|track| track.id).collect();
+    state.borrow_mut().selection_order = order;
+    ui.result_label.set_text(&format!(
+        "{} of {} tracks",
+        state.borrow().visible.len(),
+        state.borrow().library.len()
+    ));
+    update_selection_ui(ui, state);
+}
+
+fn update_selection_ui(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let (selected, visible, target) = {
+        let st = state.borrow();
+        (st.selected.clone(), st.visible.len(), st.selection_target)
+    };
+    for (row, id) in ui.library_rows.borrow().iter() {
+        if selected.contains(id) {
+            row.add_css_class("selected");
+        } else {
+            row.remove_css_class("selected");
         }
     }
+    ui.selection_label
+        .set_text(&format!("{} selected of {} visible", selected.len(), visible));
+    ui.add_selected
+        .set_sensitive(target.is_some() && !selected.is_empty());
+}
 
-    fn add_track_to_playlist(&mut self, track_id: i64, playlist_id: i64) {
-        let Some(client) = self.client.as_ref() else {
-            return;
-        };
-        let result: Result<PlaylistAddResult, _> = client.call(
-            "playlist.add",
-            &PlaylistAddParams {
-                id: playlist_id,
-                track_ids: vec![track_id],
-                position: None,
-            },
-        );
-        match result {
-            Ok(result) => {
-                self.status = "Added track to playlist".into();
-                if self.selected_playlist == Some(playlist_id) {
-                    self.playlist_entries = result.entries;
-                }
-                self.refresh();
-            }
-            Err(error) => self.status = format!("Add failed: {error}"),
-        }
+fn clear_list(list: &gtk::ListBox) {
+    while let Some(child) = list.first_child() {
+        list.remove(&child);
     }
+}
 
-    fn add_selected_to_playlist(&mut self) {
-        let Some(id) = self.playlist_target.or(self.selected_playlist) else {
-            self.status = "Choose a playlist target first".into();
-            return;
-        };
-        let Some(client) = self.client.as_ref() else {
-            return;
-        };
-        if self.selected.is_empty() {
-            self.status = "Select library tracks first".into();
-            return;
+fn refresh_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let client = state.borrow().client.clone();
+    match load_library(&client) {
+        Ok(library) => {
+            let mut st = state.borrow_mut();
+            st.library = library;
+            recompute_visible(&mut st);
+            drop(st);
+            render_library(ui, state);
         }
-        let track_ids: Vec<i64> = self.selected.iter().copied().collect();
-        let result: Result<PlaylistAddResult, _> = client.call(
-            "playlist.add",
-            &PlaylistAddParams {
-                id,
-                track_ids,
-                position: None,
-            },
-        );
-        match result {
-            Ok(result) => {
-                self.playlist_entries = result.entries;
-                self.selected.clear();
-                self.refresh();
-            }
-            Err(error) => self.status = format!("Add failed: {error}"),
-        }
+        Err(error) => set_status(ui, &format!("Could not load library: {error}")),
     }
+}
 
-    fn remove_playlist_entry(&mut self, entry_id: i64) {
-        let (Some(id), Some(client)) = (self.selected_playlist, self.client.as_ref()) else {
-            return;
-        };
-        let result: Result<PlaylistRemoveResult, _> = client.call(
+fn refresh_sidebar_playlists(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    clear_list(&ui.sidebar_playlists);
+    let playlists = state.borrow().playlists.clone();
+    let selected = state.borrow().selected_playlist;
+    let view = state.borrow().view;
+    for playlist in playlists {
+        let row = gtk::ListBoxRow::new();
+        row.add_css_class("playlist-row");
+        if view == View::Playlist && selected == Some(playlist.id) {
+            row.add_css_class("selected");
+        }
+        let label = gtk::Label::new(Some(&format!("{} ({})", playlist.name, playlist.count)));
+        label.set_xalign(0.0);
+        row.set_child(Some(&label));
+        let s = state.clone();
+        let u = ui.clone();
+        let id = playlist.id;
+        let click = gtk::GestureClick::new();
+        click.set_button(gdk::BUTTON_PRIMARY);
+        click.connect_released(move |_, _, _, _| {
+            s.borrow_mut().selected_playlist = Some(id);
+            choose_view(&u, &s, View::Playlist);
+        });
+        row.add_controller(click);
+        ui.sidebar_playlists.append(&row);
+    }
+}
+
+fn refresh_playlists(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let client = state.borrow().client.clone();
+    let Ok(result) = client.call::<PlaylistListResult>("playlist.list", &EmptyParams {}) else {
+        return;
+    };
+    let (names, selected_index, sensitive) = {
+        let mut st = state.borrow_mut();
+        st.playlists = result.playlists;
+        if st
+            .selection_target
+            .is_some_and(|id| !st.playlists.iter().any(|playlist| playlist.id == id))
+        {
+            st.selection_target = None;
+        }
+        if st.selection_target.is_none() {
+            st.selection_target = st.playlists.first().map(|playlist| playlist.id);
+        }
+        if st
+            .selected_playlist
+            .is_some_and(|id| !st.playlists.iter().any(|playlist| playlist.id == id))
+        {
+            st.selected_playlist = None;
+        }
+        let names: Vec<String> = st
+            .playlists
+            .iter()
+            .map(|playlist| playlist.name.clone())
+            .collect();
+        let selected_index = st
+            .selection_target
+            .and_then(|id| st.playlists.iter().position(|playlist| playlist.id == id))
+            .unwrap_or(0) as u32;
+        st.suppress_target = true;
+        (names, selected_index, !st.playlists.is_empty())
+    };
+    let label_refs: Vec<&str> = if names.is_empty() {
+        vec!["No playlists"]
+    } else {
+        names.iter().map(String::as_str).collect()
+    };
+    let model = gtk::StringList::new(&label_refs);
+    ui.playlist_drop.set_model(Some(&model));
+    ui.playlist_drop.set_selected(selected_index);
+    ui.playlist_drop.set_sensitive(sensitive);
+    state.borrow_mut().suppress_target = false;
+    refresh_sidebar_playlists(ui, state);
+    if state.borrow().view == View::Playlist {
+        refresh_playlist_page(ui, state);
+    }
+    update_selection_ui(ui, state);
+}
+
+fn refresh_playlist_page(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let id = state.borrow().selected_playlist;
+    let Some(id) = id else {
+        ui.playlist_title.set_text("No playlist selected");
+        ui.playlist_count.set_text("");
+        clear_list(&ui.playlist_entries_list);
+        state.borrow_mut().playlist_entries.clear();
+        return;
+    };
+    let client = state.borrow().client.clone();
+    match client.call::<PlaylistGetResult>("playlist.get", &PlaylistGetParams { id }) {
+        Ok(playlist) => {
+            let count = playlist.entries.len();
+            {
+                let mut st = state.borrow_mut();
+                st.playlist_name = playlist.name.clone();
+                st.playlist_entries = playlist.entries.clone();
+            }
+            ui.playlist_title.set_text(&playlist.name);
+            ui.playlist_count
+                .set_text(&format!("{count} track{}", if count == 1 { "" } else { "s" }));
+            clear_list(&ui.playlist_entries_list);
+            for entry in playlist.entries {
+                ui.playlist_entries_list.append(&playlist_row(ui, state, &entry));
+            }
+        }
+        Err(error) => set_status(ui, &format!("Could not load playlist: {error}")),
+    }
+}
+
+fn playlist_row(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, entry: &PlaylistEntry) -> gtk::ListBoxRow {
+    let row = gtk::ListBoxRow::new();
+    row.add_css_class("track-row");
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let play = gtk::Button::from_icon_name("media-playback-start-symbolic");
+    play.add_css_class("transport");
+    let s = state.clone();
+    let u = ui.clone();
+    let track_id = entry.track.id;
+    play.connect_clicked(move |_| play_track(&u, &s, track_id));
+    line.append(&play);
+    let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
+    text.set_hexpand(true);
+    let title = gtk::Label::new(Some(
+        entry.track.title.as_deref().unwrap_or("Untitled"),
+    ));
+    title.set_xalign(0.0);
+    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    title.add_css_class("row-title");
+    let artist = gtk::Label::new(Some(&format!(
+        "{} · {}",
+        entry
+            .track
+            .artist
+            .as_deref()
+            .unwrap_or("Unknown artist"),
+        entry
+            .track
+            .album
+            .as_deref()
+            .unwrap_or("Unknown album")
+    )));
+    artist.set_xalign(0.0);
+    artist.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    artist.add_css_class("row-artist");
+    text.append(&title);
+    text.append(&artist);
+    line.append(&text);
+    line.append(&meta_label(&format_time(entry.track.duration_ms), 6));
+    let remove = gtk::Button::with_label("Remove");
+    let s = state.clone();
+    let u = ui.clone();
+    let entry_id = entry.entry_id;
+    let playlist_id = state.borrow().selected_playlist.unwrap_or(0);
+    remove.connect_clicked(move |_| {
+        let client = s.borrow().client.clone();
+        let _: Result<serde_json::Value, _> = client.call(
             "playlist.remove",
             &PlaylistRemoveParams {
-                id,
+                id: playlist_id,
                 entry_ids: vec![entry_id],
             },
         );
-        if let Ok(result) = result {
-            self.playlist_entries = result.entries;
-            self.refresh();
-        }
-    }
-
-    fn move_playlist_entry(&mut self, index: usize, delta: i32) {
-        let Some(id) = self.selected_playlist else {
-            return;
-        };
-        let target = index as i32 + delta;
-        if target < 0 || target as usize >= self.playlist_entries.len() {
-            return;
-        }
-        let mut entry_ids: Vec<i64> = self
-            .playlist_entries
-            .iter()
-            .map(|entry| entry.entry_id)
-            .collect();
-        entry_ids.swap(index, target as usize);
-        if let Some(client) = self.client.as_ref() {
-            let result: Result<serde_json::Value, _> =
-                client.call("playlist.reorder", &PlaylistReorderParams { id, entry_ids });
-            if result.is_ok() {
-                self.refresh();
-            }
-        }
-    }
-
-    fn export_selected_playlist(&mut self) {
-        let Some(id) = self.selected_playlist else {
-            return;
-        };
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Export playlist")
-            .add_filter("M3U8", &["m3u8"])
-            .set_file_name("playlist.m3u8")
-            .save_file()
-        else {
-            return;
-        };
-        let Some(client) = self.client.as_ref() else {
-            return;
-        };
-        let result: Result<PlaylistExportResult, _> = client.call(
-            "playlist.export",
-            &PlaylistExportParams {
-                id,
-                path: path.to_string_lossy().to_string(),
-                format: Some("m3u8".into()),
-                relative: Some(true),
-                force: Some(true),
-                missing: Some("fail".into()),
-            },
-        );
-        match result {
-            Ok(result) => self.status = format!("Exported {} tracks", result.count),
-            Err(error) => self.status = format!("Export failed: {error}"),
-        }
-    }
-
-    fn playlist_windows(&mut self, ctx: &egui::Context) {
-        let mut rename_to = None;
-        if let Some((id, name)) = &mut self.rename_playlist {
-            let mut open = true;
-            let mut apply = false;
-            egui::Window::new("Rename playlist")
-                .open(&mut open)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.add(egui::TextEdit::singleline(name).desired_width(280.0));
-                    if ui.button("Rename").clicked() {
-                        apply = true;
-                    }
-                });
-            if apply {
-                rename_to = Some((*id, name.trim().to_string()));
-            }
-            if !open {
-                self.rename_playlist = None;
-            }
-        }
-        if let Some((id, name)) = rename_to {
-            if !name.is_empty() {
-                if let Some(client) = self.client.as_ref() {
-                    let _: Result<serde_json::Value, _> =
-                        client.call("playlist.rename", &PlaylistRenameParams { id, name });
-                }
-                self.rename_playlist = None;
-                self.refresh();
-            }
-        }
-        let mut delete = false;
-        if let Some(id) = self.confirm_delete {
-            let mut open = true;
-            egui::Window::new("Delete playlist")
-                .open(&mut open)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label("Delete this playlist? The tracks themselves are kept.");
-                    ui.horizontal(|ui| {
-                        if ui.button("Delete").clicked() {
-                            delete = true;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            self.confirm_delete = None;
-                        }
-                    });
-                });
-            if !open {
-                self.confirm_delete = None;
-            }
-            let _ = id;
-        }
-        if delete {
-            if let (Some(id), Some(client)) = (self.confirm_delete, self.client.as_ref()) {
-                let _: Result<serde_json::Value, _> =
-                    client.call("playlist.delete", &PlaylistDeleteParams { id });
-            }
-            self.confirm_delete = None;
-            self.selected_playlist = None;
-            self.playlist_entries.clear();
-            self.view = View::Library;
-            self.refresh();
-        }
-    }
-
-    fn load_settings(&mut self) {
-        let Some(client) = self.client.as_ref() else {
-            return;
-        };
-        if let Ok(result) =
-            client.call::<PlayerDevicesResult>("player.devices", &PlayerDevicesParams {})
-        {
-            self.devices = result.devices;
-        }
-        if let Ok(result) =
-            client.call::<PlayerCrossfadeResult>("player.crossfade", &PlayerCrossfadeParams {})
-        {
-            self.crossfade_ms = result.crossfade_ms;
-        }
-        if let Ok(state) = client.call::<PlayerStateResult>("player.state", &PlayerStateParams {}) {
-            self.device = state.device.unwrap_or_default();
-        }
-        if let Ok(result) = client.call::<LibraryRootsResult>("library.roots", &EmptyParams {}) {
-            self.roots = result.roots;
-        }
-    }
-
-    fn add_folder(&mut self) {
-        let Some(paths) = rfd::FileDialog::new()
-            .set_title("Add music folders")
-            .pick_folders()
-        else {
-            return;
-        };
-        for path in paths {
-            self.scan_path(path.to_string_lossy().to_string());
-        }
-    }
-
-    fn scan_path(&mut self, path: String) {
-        let Some(client) = self.client.clone() else {
-            return;
-        };
-        self.scanning = true;
-        self.scan_state = "running".into();
-        self.scan_files = 0;
-        self.scan_added = 0;
-        self.scan_errors = 0;
-        std::thread::spawn(move || {
-            let _: Result<serde_json::Value, _> = client.call(
-                "library.scan",
-                &ScanParams {
-                    path: Some(path),
-                    full: None,
-                },
-            );
-        });
-    }
-
-    fn open_settings(&mut self) {
-        self.load_settings();
-        self.settings_open = true;
-    }
-
-    fn settings_window(&mut self, ctx: &egui::Context) {
-        if !self.settings_open {
-            return;
-        }
-        let mut open = true;
-        let mut device_changed = None;
-        let mut rescan = None;
-        let mut remove_root = None;
-        let mut cleanup = false;
-        let mut find_duplicates = false;
-        let mut reset_now = false;
-        let mut crossfade = self.crossfade_ms;
-        egui::Window::new("Settings")
-            .open(&mut open)
-            .resizable(false)
-            .default_width(430.0)
-            .show(ctx, |ui| {
-                ui.label(
-                    RichText::new("OUTPUT DEVICE")
-                        .size(11.0)
-                        .strong()
-                        .color(rgb(theme::current().muted_rgb())),
-                );
-                egui::ComboBox::from_id_salt("output-device")
-                    .selected_text(if self.device.is_empty() {
-                        "Default".to_string()
-                    } else {
-                        self.device.clone()
-                    })
-                    .show_ui(ui, |ui| {
-                        for device in &self.devices {
-                            if ui
-                                .selectable_label(self.device == device.id, &device.name)
-                                .clicked()
-                            {
-                                device_changed = Some(device.id.clone());
-                            }
-                        }
-                    });
-                ui.label(
-                    RichText::new("Output device is persisted by the daemon.")
-                        .size(11.0)
-                        .color(rgb(theme::current().muted_dim_rgb())),
-                );
-                ui.add_space(12.0);
-                ui.label(
-                    RichText::new("CROSSFADE")
-                        .size(11.0)
-                        .strong()
-                        .color(rgb(theme::current().muted_rgb())),
-                );
-                ui.add(egui::Slider::new(&mut crossfade, 0..=12_000).suffix(" ms"));
-                if crossfade != self.crossfade_ms {
-                    self.crossfade_ms = crossfade;
-                    if let Some(client) = self.client.as_ref() {
-                        let _: Result<serde_json::Value, _> = client.call_value(
-                            "player.set_crossfade",
-                            serde_json::json!({ "crossfade_ms": crossfade }),
-                        );
-                    }
-                }
-                ui.label(
-                    RichText::new("0 ms is gapless. 1–12 seconds overlaps adjacent tracks.")
-                        .size(11.0)
-                        .color(rgb(theme::current().muted_dim_rgb())),
-                );
-                ui.add_space(12.0);
-                ui.label(
-                    RichText::new("LIBRARY ROOTS")
-                        .size(11.0)
-                        .strong()
-                        .color(rgb(theme::current().muted_rgb())),
-                );
-                egui::ScrollArea::vertical()
-                    .max_height(180.0)
-                    .show(ui, |ui| {
-                        for root in self.roots.clone() {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(&root.path)
-                                        .size(12.0)
-                                        .color(rgb(theme::current().text_rgb())),
-                                );
-                                if ui.small_button("Rescan").clicked() {
-                                    rescan = Some(root.path.clone());
-                                }
-                                if ui.small_button("Remove").clicked() {
-                                    remove_root = Some(root.path.clone());
-                                }
-                            });
-                        }
-                    });
-                if self.roots.is_empty() {
-                    ui.label(
-                        RichText::new("No library roots")
-                            .size(12.0)
-                            .color(rgb(theme::current().muted_dim_rgb())),
-                    );
-                }
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Remove missing tracks").clicked() {
-                        cleanup = true;
-                    }
-                    if ui.button("Find duplicates").clicked() {
-                        find_duplicates = true;
-                    }
-                    if ui.button("Reset library now").clicked() {
-                        reset_now = true;
-                    }
-                });
-            });
-        self.settings_open = open;
-        if let Some(id) = device_changed {
-            self.device = id.clone();
-            if let Some(client) = self.client.as_ref() {
-                let _: Result<PlayerSetDeviceResult, _> =
-                    client.call("player.set_device", &PlayerSetDeviceParams { id });
-            }
-        }
-        if let Some(path) = rescan {
-            self.scan_path(path);
-        }
-        if let Some(path) = remove_root {
-            if let Some(client) = self.client.as_ref() {
-                let _: Result<serde_json::Value, _> = client.call(
-                    "library.remove_root",
-                    &RemoveRootParams {
-                        path,
-                        purge: Some(true),
-                    },
-                );
-            }
-            self.load_settings();
-            self.library_dirty = true;
-            self.refresh();
-        }
-        if cleanup {
-            if let Some(client) = self.client.as_ref() {
-                let result: Result<CleanupResult, _> =
-                    client.call("library.remove_missing", &EmptyParams {});
-                if let Ok(result) = result {
-                    self.status = format!("Removed {} missing track(s)", result.removed);
-                }
-            }
-            self.library_dirty = true;
-            self.refresh();
-        }
-        if reset_now {
-            self.reset_library_now();
-        }
-        if find_duplicates {
-            if let Some(client) = self.client.as_ref() {
-                match client.call::<DuplicatesResult>("library.duplicates", &EmptyParams {}) {
-                    Ok(result) => {
-                        self.status = format!("{} duplicate group(s)", result.groups.len());
-                        self.duplicates = Some(result);
-                    }
-                    Err(error) => self.status = format!("Duplicate scan failed: {error}"),
-                }
-            }
-        }
-    }
-
-    fn reset_library_now(&mut self) {
-        let result = self
-            .client
-            .as_ref()
-            .map(|client| client.call::<CleanupResult>("library.reset", &EmptyParams {}));
-        match result {
-            Some(Ok(result)) => {
-                self.status = format!("Removed {} track(s) from library", result.removed)
-            }
-            Some(Err(error)) => {
-                self.status = format!("Reset failed: {error}");
-                return;
-            }
-            None => return,
-        }
-        self.tracks.clear();
-        self.library_total = 0;
-        self.library_loaded = false;
-        self.selected.clear();
-        self.selected_playlist = None;
-        self.playlist_target = None;
-        self.playlist_entries.clear();
-        self.playlists.clear();
-        self.roots.clear();
-        self.duplicates = None;
-        self.library_dirty = true;
-        self.refresh();
-        self.load_settings();
-        self.confirm_reset = false;
-    }
-
-    fn reset_window(&mut self, ctx: &egui::Context) {
-        if !self.confirm_reset {
-            return;
-        }
-        let mut open = true;
-        let mut reset = false;
-        egui::Window::new("Reset library")
-            .open(&mut open)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.label(
-                    RichText::new(
-                        "Remove all library roots, tracks, queue entries and playlist entries?",
-                    )
-                    .size(14.0),
-                );
-                ui.label(
-                    RichText::new("Audio files on disk are not deleted.")
-                        .size(12.0)
-                        .color(rgb(theme::current().muted_rgb())),
-                );
-                ui.horizontal(|ui| {
-                    if ui.button("Reset library").clicked() {
-                        reset = true;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        self.confirm_reset = false;
-                    }
-                });
-            });
-        if !open {
-            self.confirm_reset = false;
-            return;
-        }
-        if reset {
-            let result = self
-                .client
-                .as_ref()
-                .map(|client| client.call::<CleanupResult>("library.reset", &EmptyParams {}));
-            match result {
-                Some(Ok(result)) => {
-                    self.status = format!("Removed {} track(s) from library", result.removed);
-                }
-                Some(Err(error)) => {
-                    self.status = format!("Reset failed: {error}");
-                    self.confirm_reset = false;
-                    return;
-                }
-                None => return,
-            }
-            self.tracks.clear();
-            self.library_total = 0;
-            self.library_loaded = false;
-            self.selected.clear();
-            self.selected_playlist = None;
-            self.playlist_target = None;
-            self.playlist_entries.clear();
-            self.playlists.clear();
-            self.roots.clear();
-            self.duplicates = None;
-            self.library_dirty = true;
-            self.refresh();
-            self.load_settings();
-            self.confirm_reset = false;
-        }
-    }
-
-    fn duplicates_window(&mut self, ctx: &egui::Context) {
-        let Some(result) = self.duplicates.clone() else {
-            return;
-        };
-        let mut open = true;
-        let mut delete_all = false;
-        let mut delete_track: Option<(i64, bool)> = None;
-        let mut delete_files = self.delete_duplicate_files;
-        egui::Window::new("Duplicate tracks")
-            .open(&mut open)
-            .resizable(true)
-            .default_width(820.0)
-            .show(ctx, |ui| {
-                ui.label(RichText::new("Right-click a row to delete it. Keep the first track in each group; remove the rest.").size(14.0).color(rgb(theme::current().muted_rgb())));
-                egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
-                    for group in &result.groups {
-                        if let Some(first) = group.first() {
-                            ui.separator();
-                            ui.label(RichText::new(format!(
-                                "{} — {}",
-                                first.title.as_deref().unwrap_or("Untitled"),
-                                first.artist.as_deref().unwrap_or("Unknown artist")
-                            )).size(15.0).strong());
-                            ui.label(RichText::new(format!(
-                                "{} · track {} · disc {} · {}",
-                                first.album.as_deref().unwrap_or("Unknown album"),
-                                first.track_no.unwrap_or(0),
-                                first.disc_no.unwrap_or(0),
-                                format_time(first.duration_ms)
-                            )).size(12.0).color(rgb(theme::current().muted_rgb())));
-                            for (index, track) in group.iter().enumerate() {
-                                let response = ui.add(
-                                    egui::Label::new(
-                                        RichText::new(format!(
-                                            "{} {}  {}",
-                                            if index == 0 { "[keep]" } else { "[duplicate]" },
-                                            track.path,
-                                            track.title.as_deref().unwrap_or("Untitled")
-                                        ))
-                                        .size(13.0)
-                                        .color(if index == 0 { rgb(theme::current().text_rgb()) } else { rgb(theme::current().danger_rgb()) }),
-                                    )
-                                    .sense(egui::Sense::click()),
-                                );
-                                response.context_menu(|ui| {
-                                    if ui.button("Delete from app").clicked() {
-                                        delete_track = Some((track.id, false));
-                                        ui.close_menu();
-                                    }
-                                    if ui.button("Delete from app and disk").clicked() {
-                                        delete_track = Some((track.id, true));
-                                        ui.close_menu();
-                                    }
-                                });
-                            }
-                        }
-                    }
-                });
-                ui.add_space(10.0);
-                ui.checkbox(&mut delete_files, "Also delete duplicate files from disk");
-                if delete_files {
-                    ui.label(RichText::new("Files removed from disk cannot be restored by the app.").size(13.0).color(rgb(theme::current().danger_rgb())));
-                }
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Remove duplicates (keep first)").clicked() { delete_all = true; }
-                    if ui.button("Close").clicked() { self.duplicates = None; }
-                });
-            });
-        if !open {
-            self.duplicates = None;
-            return;
-        }
-        self.delete_duplicate_files = delete_files;
-        if let Some((track_id, delete_file)) = delete_track {
-            if let Some(client) = self.client.as_ref() {
-                let result: Result<DeleteTracksResult, _> = client.call(
-                    "library.delete_tracks",
-                    &DeleteTracksParams {
-                        track_ids: vec![track_id],
-                        delete_files: delete_file,
-                    },
-                );
-                if let Ok(result) = result {
-                    self.status = format!(
-                        "Removed {} track(s), {} file(s)",
-                        result.removed, result.deleted_files
-                    );
-                }
-            }
-            self.library_dirty = true;
-            self.refresh();
-            if let Some(client) = self.client.as_ref() {
-                if let Ok(result) =
-                    client.call::<DuplicatesResult>("library.duplicates", &EmptyParams {})
-                {
-                    self.duplicates = Some(result);
-                }
-            }
-            return;
-        }
-        if delete_all {
-            let ids: Vec<i64> = result
-                .groups
-                .iter()
-                .flat_map(|group| group.iter().skip(1).map(|track| track.id))
-                .collect();
-            if let Some(client) = self.client.as_ref() {
-                let result: Result<DeleteTracksResult, _> = client.call(
-                    "library.delete_tracks",
-                    &DeleteTracksParams {
-                        track_ids: ids,
-                        delete_files,
-                    },
-                );
-                if let Ok(result) = result {
-                    self.status = format!(
-                        "Removed {} track(s), {} file(s)",
-                        result.removed, result.deleted_files
-                    );
-                }
-            }
-            self.duplicates = None;
-            self.library_dirty = true;
-            self.refresh();
-        }
-    }
-
-    fn subscribe_visualizer(&mut self) {
-        let Some(client) = self.client.as_ref() else {
-            return;
-        };
-        let _: Result<VisualizerSubscribeResult, _> = client.call(
-            "visualizer.subscribe",
-            &VisualizerSubscribeParams { bands: Some(64) },
-        );
-    }
-
-    fn apply_player(&mut self, player: PlayerStateResult) {
-        self.playing = player.state == "playing";
-        if self.seeking {
-            if self.seek_grace > 0 {
-                self.seek_grace -= 1;
-            }
-            if self.seek_grace == 0 {
-                self.seeking = false;
-            }
-        } else {
-            self.position_ms = player.position_ms;
-        }
-        self.duration_ms = player.duration_ms;
-        self.volume = player.volume;
-        let changed = self.current.as_ref().map(|track| track.id)
-            != player.track.as_ref().map(|track| track.id);
-        if let Some(track) = player.track {
-            self.current = Some(track);
-        }
-        if changed || (self.art.is_none() && self.current.is_some()) {
-            self.load_art();
-        }
-    }
-
-    fn load_art(&mut self) {
-        let Some(client) = self.client.as_ref() else {
-            return;
-        };
-        let Some(track) = self.current.clone() else {
-            return;
-        };
-        if self.art_id == track.art_id {
-            return;
-        }
-        self.art_id = track.art_id.clone();
-        self.art = None;
-        self.art_path = None;
-        let result: Result<ArtResult, _> = client.call(
-            "library.art",
-            &ArtParams {
-                track_id: Some(track.id),
-                album_id: None,
-                size: None,
-            },
-        );
-        let Ok(art) = result else { return };
-        self.palette = art
-            .palette
-            .iter()
-            .filter_map(|hex| parse_hex(hex))
-            .collect();
-        if let Some(path) = art.path {
-            self.art_path = Some(PathBuf::from(path));
-        }
-    }
-
-    fn ensure_texture(&mut self, ctx: &egui::Context) {
-        if self.art.is_some() {
-            return;
-        }
-        let Some(path) = &self.art_path else { return };
-        let Ok(image) = image::open(path) else { return };
-        let rgba = image.to_rgba8();
-        let size = [rgba.width() as usize, rgba.height() as usize];
-        let pixels = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-        self.art = Some(ctx.load_texture("cover", pixels, egui::TextureOptions::LINEAR));
-    }
-
-    fn play(&mut self, track_id: i64) {
-        let Some(client) = self.client.as_ref() else {
-            return;
-        };
-        let _: Result<serde_json::Value, _> = client.call(
-            "queue.add",
-            &QueueAddParams {
-                track_ids: vec![track_id],
-                position: None,
-            },
-        );
-        let _: Result<serde_json::Value, _> = client.call(
-            "player.play",
-            &PlayerPlayParams {
-                track_id: Some(track_id),
-            },
-        );
-        self.refresh();
-    }
-
-    fn transport(&mut self, method: &str) {
-        let Some(client) = self.client.as_ref() else {
-            return;
-        };
-        let _: Result<serde_json::Value, _> = client.call_value(method, serde_json::json!({}));
-        self.refresh();
-    }
-
-    fn drain_events(&mut self) {
-        let mut events = Vec::new();
-        if let Some(receiver) = &self.events {
-            while let Ok(event) = receiver.try_recv() {
-                events.push(event);
-            }
-        }
-        for event in events {
-            match event.method.as_str() {
-                "player.position" => {
-                    if let Some(position) = event
-                        .params
-                        .get("position_ms")
-                        .and_then(serde_json::Value::as_i64)
-                    {
-                        if !self.seeking {
-                            self.position_ms = position;
-                        }
-                    }
-                }
-                "player.state" => {
-                    if let Ok(player) =
-                        serde_json::from_value::<PlayerStateResult>(event.params.clone())
-                    {
-                        self.apply_player(player);
-                    }
-                }
-                "visualizer.bands" => {
-                    if let Some(values) = event
-                        .params
-                        .get("bands")
-                        .and_then(serde_json::Value::as_array)
-                    {
-                        self.bands = values
-                            .iter()
-                            .filter_map(serde_json::Value::as_f64)
-                            .map(|value| value as f32)
-                            .collect();
-                    }
-                }
-                "scan" => {
-                    self.scan_state = event
-                        .params
-                        .get("state")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("running")
-                        .to_string();
-                    self.scan_files = event
-                        .params
-                        .get("files_seen")
-                        .and_then(serde_json::Value::as_i64)
-                        .unwrap_or(0);
-                    self.scan_added = event
-                        .params
-                        .get("tracks_added")
-                        .and_then(serde_json::Value::as_i64)
-                        .unwrap_or(0);
-                    self.scan_errors = event
-                        .params
-                        .get("errors")
-                        .and_then(serde_json::Value::as_i64)
-                        .unwrap_or(0);
-                    if self.scan_state == "complete" {
-                        self.scanning = false;
-                        self.library_dirty = true;
-                        self.refresh();
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn left_panel(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(10.0);
-        ui.label(RichText::new("Bellatrix").size(21.0).strong());
-        ui.label(
-            RichText::new(format!(
-                "{} tracks · {} folders",
-                self.library_total,
-                self.roots.len()
-            ))
-            .size(12.0)
-            .color(rgb(theme::current().muted_rgb())),
-        );
-        ui.add_space(18.0);
-        if ui
-            .selectable_label(self.view == View::Library, "  Library")
-            .clicked()
-        {
-            self.view = View::Library;
-        }
-        if ui
-            .selectable_label(self.view == View::Queue, "  Queue")
-            .clicked()
-        {
-            self.view = View::Queue;
-        }
-        ui.add_space(18.0);
-        ui.separator();
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new("PLAYLISTS")
-                .size(11.0)
-                .strong()
-                .color(rgb(theme::current().muted_rgb())),
-        );
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new("New playlist name")
-                .size(14.0)
-                .color(rgb(theme::current().muted_rgb())),
-        );
-        let name_response = ui.add(
-            egui::TextEdit::singleline(&mut self.new_playlist)
-                .hint_text("New playlist")
-                .font(egui::FontId::proportional(15.0))
-                .desired_width(180.0),
-        );
-        let enter =
-            name_response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-        if enter || ui.button("Create playlist").clicked() {
-            self.create_playlist();
-        }
-        ui.add_space(4.0);
-        let playlists = self.playlists.clone();
-        for playlist in playlists {
-            let selected =
-                self.view == View::Playlist && self.selected_playlist == Some(playlist.id);
-            if ui
-                .selectable_label(
-                    selected,
-                    format!("  {} ({})", playlist.name, playlist.count),
-                )
-                .clicked()
-            {
-                self.select_playlist(playlist.id);
-            }
-        }
-        ui.add_space(14.0);
-        if ui.button("Add music folder").clicked() {
-            self.add_folder();
-        }
-        if ui.button("Settings").clicked() {
-            self.open_settings();
-        }
-        if self.scanning {
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(
-                    RichText::new(format!("Scanning… {} files", self.scan_files))
-                        .size(11.0)
-                        .color(rgb(theme::current().muted_rgb())),
-                );
-            });
-            if self.scan_added > 0 || self.scan_errors > 0 {
-                ui.label(
-                    RichText::new(format!(
-                        "{} added · {} errors",
-                        self.scan_added, self.scan_errors
-                    ))
-                    .size(11.0)
-                    .color(rgb(theme::current().muted_dim_rgb())),
-                );
-            }
-        }
-        if !self.status.is_empty() {
-            ui.add_space(12.0);
-            ui.label(
-                RichText::new(&self.status)
-                    .size(11.0)
-                    .color(rgb(theme::current().muted_dim_rgb())),
-            );
-        }
-    }
-
-    fn center_panel(&mut self, ui: &mut egui::Ui) {
-        if self.view == View::Playlist {
-            self.playlist_center(ui);
-            return;
-        }
-        let (title, subtitle) = if self.view == View::Library {
-            (
-                "Library",
-                format!("{} of {} tracks", self.tracks.len(), self.library_total),
-            )
-        } else {
-            ("Queue", format!("{} tracks", self.queue.len()))
-        };
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            ui.heading(title);
-            ui.label(
-                RichText::new(subtitle)
-                    .size(13.0)
-                    .color(rgb(theme::current().muted_rgb())),
-            );
-            if self.view == View::Library {
-                ui.add_space(8.0);
-                if ui.button("Select all").clicked() {
-                    self.select_all_library();
-                }
-                if ui.button("Clear selection").clicked() {
-                    self.clear_library_selection();
-                }
-                if ui
-                    .button(format!("Edit tags ({})", self.selected.len()))
-                    .clicked()
-                {
-                    self.open_editor();
-                }
-            }
-        });
-        if self.view == View::Library {
-            let mut add_selected = false;
-            let mut target = self.playlist_target;
-            let playlists = self.playlists.clone();
-            ui.horizontal(|ui| {
-                let search_response = ui.add(
-                    egui::TextEdit::singleline(&mut self.search)
-                        .hint_text("Search title, artist, album…")
-                        .desired_width(320.0),
-                );
-                let search_enter = search_response.lost_focus()
-                    && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                if search_enter || ui.button("Search").clicked() {
-                    self.library_dirty = true;
-                    self.refresh();
-                }
-                if !playlists.is_empty() {
-                    let selected_name = target
-                        .and_then(|id| playlists.iter().find(|playlist| playlist.id == id))
-                        .map(|playlist| playlist.name.clone())
-                        .unwrap_or_else(|| "Choose playlist".into());
-                    egui::ComboBox::from_id_salt("library-playlist-target")
-                        .selected_text(selected_name)
-                        .show_ui(ui, |ui| {
-                            for playlist in &playlists {
-                                if ui
-                                    .selectable_label(target == Some(playlist.id), &playlist.name)
-                                    .clicked()
-                                {
-                                    target = Some(playlist.id);
-                                }
-                            }
-                        });
-                    if ui.button("Add selected").clicked() {
-                        add_selected = true;
-                    }
-                }
-            });
-            self.playlist_target = target;
-            if add_selected {
-                self.add_selected_to_playlist();
-            }
-        }
-        ui.separator();
-        let mut action = None;
-        if self.view == View::Library {
-            let tracks = &self.tracks;
-            let library_playlists = self.playlists.clone();
-            let library_target = self.playlist_target.or(self.selected_playlist);
-            let target_name = library_target
-                .and_then(|id| self.playlists.iter().find(|playlist| playlist.id == id))
-                .map(|playlist| playlist.name.clone());
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show_rows(ui, 46.0, tracks.len(), |ui, row_range| {
-                    for index in row_range {
-                        let track = &tracks[index];
-                        let selected = self.selected.contains(&track.id)
-                            || self
-                                .current
-                                .as_ref()
-                                .is_some_and(|current| current.id == track.id);
-                        let response = ui.add(
-                            egui::Button::new(
-                                RichText::new(format!(
-                                    "{}\n{} · {}",
-                                    track.title.as_deref().unwrap_or("Untitled"),
-                                    track.artist.as_deref().unwrap_or("Unknown artist"),
-                                    track.album.as_deref().unwrap_or("Unknown album")
-                                ))
-                                .size(14.0)
-                                .color(rgb(theme::current().text_rgb())),
-                            )
-                            .fill(if selected {
-                                selection_fill()
-                            } else {
-                                Color32::TRANSPARENT
-                            })
-                            .min_size(Vec2::new(ui.available_width(), 42.0)),
-                        );
-                        response.context_menu(|ui| {
-                            if ui.button("Play").clicked() {
-                                action = Some(RowAction::Play(track.id));
-                                ui.close_menu();
-                            }
-                            if ui.button("Edit tags").clicked() {
-                                action = Some(RowAction::EditTags(track.id));
-                                ui.close_menu();
-                            }
-                            if let (Some(target), Some(name)) =
-                                (library_target, target_name.clone())
-                            {
-                                if ui.button(format!("Add to {name}")).clicked() {
-                                    action = Some(RowAction::AddToPlaylist(track.id, target));
-                                    ui.close_menu();
-                                }
-                                if self.selected.len() > 1
-                                    && ui
-                                        .button(format!("Add {} selected", self.selected.len()))
-                                        .clicked()
-                                {
-                                    action = Some(RowAction::AddSelectedToPlaylist);
-                                    ui.close_menu();
-                                }
-                            }
-                            ui.menu_button("Add to playlist", |ui| {
-                                if library_playlists.is_empty() {
-                                    ui.label("No playlists");
-                                }
-                                for playlist in &library_playlists {
-                                    if ui.button(&playlist.name).clicked() {
-                                        action =
-                                            Some(RowAction::AddToPlaylist(track.id, playlist.id));
-                                        ui.close_menu();
-                                    }
-                                }
-                            });
-                        });
-                        if response.double_clicked() {
-                            action = Some(RowAction::Play(track.id));
-                        } else if response.clicked() {
-                            action = Some(RowAction::Toggle(track.id));
-                        }
-                    }
-                });
-        } else {
-            let items = &self.queue;
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show_rows(ui, 46.0, items.len(), |ui, row_range| {
-                    for index in row_range {
-                        let item = &items[index];
-                        let selected = self
-                            .current
-                            .as_ref()
-                            .is_some_and(|current| current.id == item.track.id);
-                        ui.horizontal(|ui| {
-                            if ui.small_button("↑").clicked() {
-                                action = Some(RowAction::Move(index, -1));
-                            }
-                            if ui.small_button("↓").clicked() {
-                                action = Some(RowAction::Move(index, 1));
-                            }
-                            let response = ui.add(
-                                egui::Button::new(
-                                    RichText::new(format!(
-                                        "{}\n{} · {}",
-                                        item.track.title.as_deref().unwrap_or("Untitled"),
-                                        item.track.artist.as_deref().unwrap_or("Unknown artist"),
-                                        item.track.album.as_deref().unwrap_or("Unknown album")
-                                    ))
-                                    .size(14.0)
-                                    .color(rgb(theme::current().text_rgb())),
-                                )
-                                .fill(if selected {
-                                    selection_fill()
-                                } else {
-                                    Color32::TRANSPARENT
-                                })
-                                .min_size(Vec2::new(ui.available_width(), 42.0)),
-                            );
-                            if response.clicked() {
-                                action = Some(RowAction::Play(item.track.id));
-                            }
-                        });
-                    }
-                });
-        }
-        match action {
-            Some(RowAction::Play(track_id)) => self.play(track_id),
-            Some(RowAction::Toggle(track_id)) => {
-                if self.selected.contains(&track_id) {
-                    self.selected.remove(&track_id);
-                } else {
-                    self.selected.insert(track_id);
-                }
-            }
-            Some(RowAction::Move(index, delta)) => self.move_queue(index, delta),
-            Some(RowAction::RemovePlaylistEntry(entry)) => self.remove_playlist_entry(entry),
-            Some(RowAction::MovePlaylist(index, delta)) => self.move_playlist_entry(index, delta),
-            Some(RowAction::EditTags(track_id)) => {
-                if !self.selected.contains(&track_id) {
-                    self.selected.clear();
-                    self.selected.insert(track_id);
-                }
-                self.open_editor();
-            }
-            Some(RowAction::AddToPlaylist(track_id, playlist_id)) => {
-                self.add_track_to_playlist(track_id, playlist_id);
-            }
-            Some(RowAction::AddSelectedToPlaylist) => {
-                self.add_selected_to_playlist();
-            }
-            None => {}
-        }
-    }
-
-    fn move_queue(&mut self, index: usize, delta: i32) {
-        let target = index as i32 + delta;
-        if target < 0 || target as usize >= self.queue.len() {
-            return;
-        }
-        let mut ids: Vec<i64> = self.queue.iter().map(|item| item.entry_id).collect();
-        ids.swap(index, target as usize);
-        let Some(client) = self.client.as_ref() else {
-            return;
-        };
-        let _: Result<serde_json::Value, _> =
-            client.call("queue.reorder", &QueueReorderParams { entry_ids: ids });
-        self.refresh();
-    }
-
-    fn select_all_library(&mut self) {
-        self.selected = self.tracks.iter().map(|track| track.id).collect();
-    }
-
-    fn clear_library_selection(&mut self) {
-        self.selected.clear();
-    }
-
-    fn sort_playlist(&mut self, by_album: bool) {
-        let Some(id) = self.selected_playlist else {
-            return;
-        };
-        let mut entries = self.playlist_entries.clone();
-        entries.sort_by(|left, right| {
-            let left = &left.track;
-            let right = &right.track;
-            if by_album {
-                left.album
-                    .as_deref()
-                    .unwrap_or("")
-                    .to_lowercase()
-                    .cmp(&right.album.as_deref().unwrap_or("").to_lowercase())
-                    .then_with(|| left.disc_no.cmp(&right.disc_no))
-                    .then_with(|| left.track_no.cmp(&right.track_no))
-            } else {
-                left.artist
-                    .as_deref()
-                    .unwrap_or("")
-                    .to_lowercase()
-                    .cmp(&right.artist.as_deref().unwrap_or("").to_lowercase())
-                    .then_with(|| {
-                        left.album
-                            .as_deref()
-                            .unwrap_or("")
-                            .to_lowercase()
-                            .cmp(&right.album.as_deref().unwrap_or("").to_lowercase())
-                    })
-                    .then_with(|| left.track_no.cmp(&right.track_no))
-            }
-        });
-        let entry_ids: Vec<i64> = entries.iter().map(|entry| entry.entry_id).collect();
-        if let Some(client) = self.client.as_ref() {
-            let result: Result<serde_json::Value, _> =
-                client.call("playlist.reorder", &PlaylistReorderParams { id, entry_ids });
-            if result.is_ok() {
-                self.refresh();
-            }
-        }
-    }
-
-    fn open_editor(&mut self) {
-        if self.selected.is_empty() {
-            return;
-        }
-        let ids: Vec<i64> = self.selected.iter().copied().collect();
-        let selected: Vec<Track> = self
-            .tracks
-            .iter()
-            .filter(|track| self.selected.contains(&track.id))
-            .cloned()
-            .collect();
-        let Some(first) = selected.first() else {
-            return;
-        };
-        let text = |get: &dyn Fn(&Track) -> Option<String>| mixed_text(&selected, get);
-        let number = |get: &dyn Fn(&Track) -> Option<i64>| mixed_number(&selected, get);
-        let (title, mixed_title) = text(&|track| track.title.clone());
-        let (artist, mixed_artist) = text(&|track| track.artist.clone());
-        let (album, mixed_album) = text(&|track| track.album.clone());
-        let (album_artist, mixed_album_artist) = text(&|track| track.album_artist.clone());
-        let (track_no, mixed_track_no) = number(&|track| track.track_no);
-        let (disc_no, mixed_disc_no) = number(&|track| track.disc_no);
-        let (year, mixed_year) = number(&|track| track.year);
-        let (genre, mixed_genre) = text(&|track| track.genre.clone());
-        let _ = first;
-        self.editor = Some(TagEditor {
-            open: true,
-            track_ids: ids,
-            title,
-            artist,
-            album,
-            album_artist,
-            track_no,
-            disc_no,
-            year,
-            genre,
-            dirty: [false; 8],
-            mixed: [
-                mixed_title,
-                mixed_artist,
-                mixed_album,
-                mixed_album_artist,
-                mixed_track_no,
-                mixed_disc_no,
-                mixed_year,
-                mixed_genre,
-            ],
-            cover: CoverEdit::Keep,
-            error: None,
-            failures: Vec::new(),
-        });
-    }
-
-    fn tag_window(&mut self, ctx: &egui::Context) {
-        let Some(editor) = self.editor.as_mut() else {
-            return;
-        };
-        let mut apply = false;
-        let mut close = false;
-        let mut open = editor.open;
-        egui::Window::new("Edit tags")
-            .open(&mut open)
-            .resizable(true)
-            .default_width(520.0)
-            .show(ctx, |ui| {
-                ui.label(
-                    RichText::new(format!("{} track(s)", editor.track_ids.len()))
-                        .size(12.0)
-                        .color(rgb(theme::current().muted_rgb())),
-                );
-                ui.label(
-                    RichText::new("Mixed fields are left blank; edit a field to set it for every selected track. Clear removes the value.")
-                        .size(11.0)
-                        .color(rgb(theme::current().muted_dim_rgb())),
-                );
-                ui.add_space(8.0);
-                egui::Grid::new("tag-fields")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
-                    .show(ui, |ui| {
-                        field(ui, "Title", &mut editor.title, &mut editor.dirty[0], editor.mixed[0]);
-                        field(ui, "Artist", &mut editor.artist, &mut editor.dirty[1], editor.mixed[1]);
-                        field(ui, "Album", &mut editor.album, &mut editor.dirty[2], editor.mixed[2]);
-                        field(ui, "Album artist", &mut editor.album_artist, &mut editor.dirty[3], editor.mixed[3]);
-                        field(ui, "Track no", &mut editor.track_no, &mut editor.dirty[4], editor.mixed[4]);
-                        field(ui, "Disc no", &mut editor.disc_no, &mut editor.dirty[5], editor.mixed[5]);
-                        field(ui, "Year", &mut editor.year, &mut editor.dirty[6], editor.mixed[6]);
-                        field(ui, "Genre", &mut editor.genre, &mut editor.dirty[7], editor.mixed[7]);
-                    });
-                ui.add_space(8.0);
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Front cover").size(13.0).color(rgb(theme::current().muted_rgb())));
-                    if ui.button("Choose…").clicked() {
-                        if let Some(path) = rfd::FileDialog::new().add_filter("Images", &["jpg", "jpeg", "png"]).pick_file() {
-                            editor.cover = CoverEdit::Set(path.to_string_lossy().to_string());
-                        }
-                    }
-                    if ui.button("Remove").clicked() { editor.cover = CoverEdit::Remove; }
-                    if ui.button("Keep").clicked() { editor.cover = CoverEdit::Keep; }
-                    match &editor.cover {
-                        CoverEdit::Keep => ui.label(RichText::new("unchanged").size(11.0).color(rgb(theme::current().muted_dim_rgb()))),
-                        CoverEdit::Remove => ui.label(RichText::new("will remove").size(11.0).color(rgb(theme::current().danger_rgb()))),
-                        CoverEdit::Set(path) => ui.label(RichText::new(path.rsplit('/').next().unwrap_or(path)).size(11.0).color(rgb(theme::current().accent_rgb()))),
-                    };
-                });
-                if let Some(error) = &editor.error {
-                    ui.colored_label(rgb(theme::current().danger_rgb()), error);
-                }
-                for failure in &editor.failures {
-                    ui.colored_label(
-                        rgb(theme::current().danger_rgb()),
-                        format!("#{} {}: {}", failure.track_id, failure.code, failure.message),
-                    );
-                }
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Apply").clicked() { apply = true; }
-                    if ui.button("Cancel").clicked() { close = true; }
-                });
-            });
-        editor.open = open;
-        if close || !editor.open {
-            self.editor = None;
-            return;
-        }
-        if apply {
-            self.apply_editor();
-        }
-    }
-
-    fn apply_editor(&mut self) {
-        let Some(mut editor) = self.editor.take() else {
-            return;
-        };
-        if !editor.dirty.iter().any(|value| *value) && matches!(editor.cover, CoverEdit::Keep) {
-            editor.error = Some("No fields changed".into());
-            self.editor = Some(editor);
-            return;
-        }
-        let parse = |value: &str, dirty: bool| -> Result<Option<Option<i64>>, String> {
-            if !dirty {
-                return Ok(None);
-            }
-            if value.trim().is_empty() {
-                return Ok(Some(None));
-            }
-            value
-                .trim()
-                .parse::<i64>()
-                .map(|value| Some(Some(value)))
-                .map_err(|_| "numbers only".to_string())
-        };
-        let (Ok(track_no), Ok(disc_no), Ok(year)) = (
-            parse(&editor.track_no, editor.dirty[4]),
-            parse(&editor.disc_no, editor.dirty[5]),
-            parse(&editor.year, editor.dirty[6]),
-        ) else {
-            editor.error = Some("Track, disc and year must be numbers".into());
-            self.editor = Some(editor);
-            return;
-        };
-        let text = |value: &str, dirty: bool| {
-            if dirty {
-                Some(if value.trim().is_empty() {
-                    None
-                } else {
-                    Some(value.trim().to_string())
-                })
-            } else {
-                None
-            }
-        };
-        let cover = match &editor.cover {
-            CoverEdit::Keep => None,
-            CoverEdit::Remove => Some(Cover {
-                action: "remove".into(),
-                path: None,
-            }),
-            CoverEdit::Set(path) => Some(Cover {
-                action: "set".into(),
-                path: Some(path.clone()),
-            }),
-        };
-        let params = UpdateTagsParams {
-            track_ids: editor.track_ids.clone(),
-            fields: TagFields {
-                title: text(&editor.title, editor.dirty[0]),
-                artist: text(&editor.artist, editor.dirty[1]),
-                album: text(&editor.album, editor.dirty[2]),
-                album_artist: text(&editor.album_artist, editor.dirty[3]),
-                track_no,
-                disc_no,
-                year,
-                genre: text(&editor.genre, editor.dirty[7]),
-            },
-            cover,
-        };
-        let Some(client) = self.client.as_ref() else {
-            return;
-        };
-        match client.call::<UpdateTagsResult>("library.update_tags", &params) {
-            Ok(result) if result.failed.is_empty() => {
-                self.status = format!("Updated {} track(s)", result.updated.len());
-                self.selected.clear();
-                self.library_dirty = true;
-                self.refresh();
-            }
-            Ok(result) => {
-                self.status = format!(
-                    "{} updated, {} failed",
-                    result.updated.len(),
-                    result.failed.len()
-                );
-                editor.failures = result.failed;
-                editor.error = Some("Some tracks failed; details below".into());
-                self.editor = Some(editor);
-                self.refresh();
-            }
-            Err(error) => {
-                editor.error = Some(format!("Tag edit failed: {error}"));
-                self.editor = Some(editor);
-            }
-        }
-    }
-
-    fn playlist_center(&mut self, ui: &mut egui::Ui) {
-        let Some(id) = self.selected_playlist else {
-            ui.add_space(24.0);
-            ui.label(
-                RichText::new("Create or select a playlist")
-                    .size(17.0)
-                    .color(rgb(theme::current().muted_rgb())),
-            );
-            return;
-        };
-        let name = self
-            .playlists
-            .iter()
-            .find(|playlist| playlist.id == id)
-            .map(|playlist| playlist.name.clone())
-            .unwrap_or_else(|| "Playlist".into());
-        ui.add_space(12.0);
-        let mut rename = false;
-        let mut delete = false;
-        let mut export = false;
-        let mut add = false;
-        let mut sort_album = false;
-        let mut sort_artist = false;
-        ui.horizontal(|ui| {
-            ui.heading(&name);
-            ui.label(
-                RichText::new(format!("{} entries", self.playlist_entries.len()))
-                    .size(13.0)
-                    .color(rgb(theme::current().muted_rgb())),
-            );
-            if ui.button("Rename").clicked() {
-                rename = true;
-            }
-            if ui.button("Delete").clicked() {
-                delete = true;
-            }
-            if ui.button("Export M3U8").clicked() {
-                export = true;
-            }
-            if ui.button("Add selected").clicked() {
-                add = true;
-            }
-            if ui.button("Sort by album").clicked() {
-                sort_album = true;
-            }
-            if ui.button("Sort by artist").clicked() {
-                sort_artist = true;
-            }
-        });
-        if rename {
-            self.rename_playlist = Some((id, name));
-        }
-        if delete {
-            self.confirm_delete = Some(id);
-        }
-        if export {
-            self.export_selected_playlist();
-        }
-        if add {
-            self.add_selected_to_playlist();
-        }
-        if sort_album {
-            self.sort_playlist(true);
-        }
-        if sort_artist {
-            self.sort_playlist(false);
-        }
-        ui.separator();
-        let entries = &self.playlist_entries;
-        let mut action = None;
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show_rows(ui, 46.0, entries.len(), |ui, row_range| {
-                for index in row_range {
-                    let entry = &entries[index];
-                    let selected = self
-                        .current
-                        .as_ref()
-                        .is_some_and(|current| current.id == entry.track.id);
-                    ui.horizontal(|ui| {
-                        if ui.small_button("↑").clicked() {
-                            action = Some(RowAction::MovePlaylist(index, -1));
-                        }
-                        if ui.small_button("↓").clicked() {
-                            action = Some(RowAction::MovePlaylist(index, 1));
-                        }
-                        if ui.small_button("Remove").clicked() {
-                            action = Some(RowAction::RemovePlaylistEntry(entry.entry_id));
-                        }
-                        let response = ui.add(
-                            egui::Button::new(
-                                RichText::new(format!(
-                                    "{}\n{} · {}",
-                                    entry.track.title.as_deref().unwrap_or("Untitled"),
-                                    entry.track.artist.as_deref().unwrap_or("Unknown artist"),
-                                    entry.track.album.as_deref().unwrap_or("Unknown album")
-                                ))
-                                .size(14.0)
-                                .color(rgb(theme::current().text_rgb())),
-                            )
-                            .fill(if selected {
-                                selection_fill()
-                            } else {
-                                Color32::TRANSPARENT
-                            })
-                            .min_size(Vec2::new(ui.available_width(), 42.0)),
-                        );
-                        if response.clicked() {
-                            action = Some(RowAction::Play(entry.track.id));
-                        }
-                    });
-                }
-            });
-        match action {
-            Some(RowAction::Play(track_id)) => self.play(track_id),
-            Some(RowAction::RemovePlaylistEntry(entry)) => self.remove_playlist_entry(entry),
-            Some(RowAction::MovePlaylist(index, delta)) => self.move_playlist_entry(index, delta),
-            _ => {}
-        }
-    }
-
-    fn right_panel(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(10.0);
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let art_size = 280.0;
-                ui.vertical_centered(|ui| {
-                    let (rect, _) =
-                        ui.allocate_exact_size(Vec2::splat(art_size), egui::Sense::hover());
-                    let fallback = self
-                        .palette
-                        .first()
-                        .copied()
-                        .unwrap_or(rgb(theme::current().panel_rgb()));
-                    ui.painter()
-                        .rect_filled(rect, CornerRadius::same(12), fallback);
-                    if let Some(texture) = &self.art {
-                        ui.put(
-                            rect,
-                            egui::Image::new(texture).fit_to_exact_size(Vec2::splat(art_size)),
-                        );
-                    }
-                });
-                ui.add_space(14.0);
-                ui.vertical_centered(|ui| {
-                    if let Some(track) = &self.current {
-                        ui.label(
-                            RichText::new(track.title.as_deref().unwrap_or("Untitled"))
-                                .size(21.0)
-                                .strong(),
-                        );
-                        ui.label(
-                            RichText::new(track.artist.as_deref().unwrap_or("Unknown artist"))
-                                .size(14.0)
-                                .color(Color32::from_rgb(170, 176, 188)),
-                        );
-                        ui.label(
-                            RichText::new(track.album.as_deref().unwrap_or("Unknown album"))
-                                .size(12.0)
-                                .color(rgb(theme::current().muted_rgb())),
-                        );
-                    } else {
-                        ui.label(RichText::new("Nothing playing").size(19.0).strong());
-                        ui.label(
-                            RichText::new("Choose a track from the library")
-                                .size(13.0)
-                                .color(Color32::from_rgb(140, 146, 156)),
-                        );
-                    }
-                });
-                ui.add_space(10.0);
-                let duration = self.duration_ms.max(1);
-                let mut position = if self.seeking {
-                    self.seek_value
-                } else {
-                    self.position_ms
-                };
-                let slider = ui.add(
-                    egui::Slider::new(&mut position, 0..=duration)
-                        .show_value(false)
-                        .clamping(egui::SliderClamping::Always),
-                );
-                if slider.dragged() {
-                    self.seeking = true;
-                    self.seek_grace = 2;
-                    self.seek_value = position;
-                    self.position_ms = position;
-                }
-                if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
-                    self.seeking = true;
-                    self.seek_value = position;
-                    self.seek_grace = 4;
-                    self.position_ms = position;
-                    if let Some(client) = self.client.as_ref() {
-                        let _: Result<serde_json::Value, _> = client.call_value(
-                            "player.seek",
-                            serde_json::json!({ "position_ms": position }),
-                        );
-                    }
-                }
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format_time(self.position_ms))
-                            .size(11.0)
-                            .color(rgb(theme::current().muted_rgb())),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format_time(self.duration_ms))
-                                .size(11.0)
-                                .color(rgb(theme::current().muted_rgb())),
-                        );
-                    });
-                });
-                ui.add_space(6.0);
-                let mut theme_change = None;
-                ui.horizontal(|ui| {
-                    let total = 310.0;
-                    ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("⏮").size(20.0))
-                                .min_size(Vec2::new(44.0, 44.0)),
-                        )
-                        .clicked()
-                    {
-                        self.transport("player.previous");
-                    }
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(if self.playing { "⏸" } else { "▶" }).size(23.0),
-                            )
-                            .min_size(Vec2::new(54.0, 54.0)),
-                        )
-                        .clicked()
-                    {
-                        self.transport(if self.playing {
-                            "player.pause"
-                        } else {
-                            "player.play"
-                        });
-                    }
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("⏭").size(20.0))
-                                .min_size(Vec2::new(44.0, 44.0)),
-                        )
-                        .clicked()
-                    {
-                        self.transport("player.next");
-                    }
-                    if ui
-                        .selectable_label(self.shuffle, "🔀")
-                        .on_hover_text("Shuffle playback order")
-                        .clicked()
-                    {
-                        self.shuffle = !self.shuffle;
-                        if let Some(client) = self.client.as_ref() {
-                            let _: Result<serde_json::Value, _> = client.call(
-                                "queue.set_shuffle",
-                                &QueueSetShuffleParams {
-                                    enabled: self.shuffle,
-                                },
-                            );
-                        }
-                    }
-                    let current = self.theme_choice.clone();
-                    let label = match current.as_str() {
-                        "photocraft" => "PhotoCraft",
-                        "ant" => "Ant",
-                        "light" => "Light",
-                        "dark" => "Dark",
-                        "ant-light" => "Ant Light",
-                        "sweet" => "Sweet",
-                        _ => "Custom",
-                    };
-                    egui::ComboBox::from_id_salt("player-theme")
-                        .selected_text(format!("Theme: {label}"))
-                        .width(110.0)
-                        .show_ui(ui, |ui| {
-                            for choice in [
-                                "photocraft",
-                                "ant",
-                                "light",
-                                "dark",
-                                "ant-light",
-                                "sweet",
-                                "custom",
-                            ] {
-                                if ui
-                                    .selectable_label(
-                                        self.theme_choice == choice,
-                                        match choice {
-                                            "photocraft" => "PhotoCraft",
-                                            "ant" => "Ant",
-                                            "light" => "Light",
-                                            "dark" => "Dark",
-                                            "ant-light" => "Ant Light",
-                                            "sweet" => "Sweet",
-                                            _ => "Custom",
-                                        },
-                                    )
-                                    .clicked()
-                                {
-                                    theme_change = Some(choice.to_string());
-                                }
-                            }
-                        });
-                });
-                if let Some(choice) = theme_change {
-                    if sirius_audio_theme::set_theme(&choice) {
-                        if choice != "custom" {
-                            let _ = sirius_audio_theme::save_builtin(&choice);
-                        }
-                        self.theme_choice = choice;
-                        self.configure_style(ui.ctx());
-                    } else {
-                        self.status = "Could not load theme".into();
-                    }
-                }
-                let mut volume = self.volume;
-                ui.horizontal(|ui| {
-                    ui.add_space(((ui.available_width() - 160.0) / 2.0).max(0.0));
-                    if ui
-                        .add_sized(
-                            Vec2::new(160.0, 18.0),
-                            egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false),
-                        )
-                        .changed()
-                    {
-                        self.volume = volume;
-                        if let Some(client) = self.client.as_ref() {
-                            let _: Result<serde_json::Value, _> =
-                                client.call("player.volume", &PlayerVolumeParams { volume });
-                        }
-                    }
-                });
-                ui.add_space(10.0);
-                ui.separator();
-                ui.label(
-                    RichText::new("SPECTRUM")
-                        .size(11.0)
-                        .strong()
-                        .color(rgb(theme::current().muted_rgb())),
-                );
-                let (rect, _) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width(), 110.0),
-                    egui::Sense::hover(),
-                );
-                self.paint_bands(ui, rect);
-            });
-    }
-
-    fn paint_bands(&self, ui: &egui::Ui, rect: egui::Rect) {
-        let painter = ui.painter();
-        painter.rect_filled(
-            rect,
-            CornerRadius::same(8),
-            rgb(theme::current().base_rgb()),
-        );
-        if self.bands.is_empty() {
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "Play a track to see the spectrum",
-                egui::FontId::proportional(10.0),
-                rgb(theme::current().muted_dim_rgb()),
-            );
-            return;
-        }
-        let count = self.bands.len().max(1);
-        let peak = self.bands.iter().copied().fold(0.0_f32, f32::max).max(0.02);
-        let gap = 2.0;
-        let width = (rect.width() - gap * (count as f32 + 1.0)) / count as f32;
-        let accent = self
-            .palette
-            .get(1)
-            .copied()
-            .unwrap_or(rgb(theme::current().accent_rgb()));
-        for (index, value) in self.bands.iter().enumerate() {
-            let height = (rect.height() - 8.0) * (value / peak).clamp(0.0, 1.0).sqrt();
-            let x = rect.left() + gap + index as f32 * (width + gap);
-            let bar = egui::Rect::from_min_max(
-                egui::pos2(x, rect.bottom() - 4.0 - height),
-                egui::pos2(x + width, rect.bottom() - 4.0),
-            );
-            painter.rect_filled(bar, CornerRadius::same(2), accent);
-        }
-    }
+        refresh_playlist_page(&u, &s);
+        refresh_playlists(&u, &s);
+    });
+    line.append(&remove);
+    row.set_child(Some(&line));
+    row
 }
 
-impl eframe::App for Bellatrix {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if self.tray_show_pending.swap(false, Ordering::SeqCst) {
-            self.hidden_for_tray = false;
-        }
-        if ctx.input(|input| input.viewport().close_requested()) && !self.hidden_for_tray {
-            self.hidden_for_tray = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-        }
-        ctx.set_zoom_factor(self.zoom);
-        let time = ctx.input(|input| input.time);
-        if time - self.window_size_check > 1.0 {
-            self.window_size_check = time;
-            let info = ctx.input(|input| input.viewport().clone());
-            if !info.maximized.unwrap_or(false) && !info.minimized.unwrap_or(false) {
-                if let Some(rect) = info.inner_rect {
-                    let size = (rect.width() as i32, rect.height() as i32);
-                    if size.0 >= 900 && size.1 >= 600 && size != self.last_window_size {
-                        self.last_window_size = size;
-                        save_window_size(size.0, size.1);
-                    }
-                }
-            }
-        }
-        ctx.request_repaint_after(Duration::from_millis(50));
-        self.ensure_texture(ctx);
-        self.drain_events();
-        self.tag_window(ctx);
-        self.settings_window(ctx);
-        self.playlist_windows(ctx);
-        self.duplicates_window(ctx);
-        self.reset_window(ctx);
-        if let Some(error) = &self.error {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                ui.centered_and_justified(|ui| ui.label(RichText::new(error).size(17.0)));
-            });
-            return;
-        }
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Bellatrix").size(15.0).strong());
-                ui.separator();
-                ui.label(
-                    RichText::new(if self.playing { "Playing" } else { "Stopped" })
-                        .size(12.0)
-                        .color(Color32::from_rgb(140, 146, 156)),
-                );
-                if let Some(track) = &self.current {
-                    ui.separator();
-                    ui.label(
-                        RichText::new(format!(
-                            "{} — {}",
-                            track.title.as_deref().unwrap_or("Untitled"),
-                            track.artist.as_deref().unwrap_or("Unknown artist")
-                        ))
-                        .size(13.0)
-                        .color(rgb(theme::current().text_rgb())),
-                    );
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut zoom = self.zoom;
-                    egui::ComboBox::from_id_salt("ui-zoom")
-                        .selected_text(format!("{}%", (zoom * 100.0).round() as i32))
-                        .show_ui(ui, |ui| {
-                            for value in [0.8, 0.9, 1.0, 1.1, 1.25, 1.5] {
-                                if ui
-                                    .selectable_value(
-                                        &mut zoom,
-                                        value,
-                                        format!("{}%", (value * 100.0).round() as i32),
-                                    )
-                                    .clicked()
-                                {
-                                    self.zoom = zoom;
-                                    ui.ctx().set_zoom_factor(zoom);
-                                }
-                            }
-                        });
-                    ui.label(
-                        RichText::new("Size")
-                            .size(12.0)
-                            .color(rgb(theme::current().muted_rgb())),
-                    );
-                });
-            });
-        });
-        egui::SidePanel::left("navigation")
-            .resizable(true)
-            .default_width(230.0)
-            .show(ctx, |ui| self.left_panel(ui));
-        egui::SidePanel::right("now-playing")
-            .resizable(true)
-            .default_width(360.0)
-            .show(ctx, |ui| self.right_panel(ui));
-        egui::CentralPanel::default().show(ctx, |ui| self.center_panel(ui));
-    }
-}
-
-fn acquire_instance(sender: std::sync::mpsc::Sender<sirius_audio_tray::Action>) {
-    let path = if let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR") {
-        PathBuf::from(runtime).join("bellatrix.instance")
-    } else {
-        std::env::temp_dir().join("bellatrix.instance")
+fn refresh_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let client = state.borrow().client.clone();
+    let Ok(queue) = client.call::<QueueGetResult>("queue.get", &EmptyParams {}) else {
+        return;
     };
-    if let Ok(mut stream) = UnixStream::connect(&path) {
-        let _ = stream.write_all(b"show");
-        std::process::exit(0);
+    state.borrow_mut().queue = queue.items.clone();
+    clear_list(&ui.queue_list);
+    for item in queue.items {
+        let row = track_row(&item.track);
+        let s = state.clone();
+        let u = ui.clone();
+        let id = item.track.id;
+        let click = gtk::GestureClick::new();
+        click.set_button(gdk::BUTTON_PRIMARY);
+        click.connect_released(move |_, _, _, _| play_track(&u, &s, id));
+        row.add_controller(click);
+        ui.queue_list.append(&row);
     }
-    let _ = std::fs::remove_file(&path);
-    if let Ok(listener) = UnixListener::bind(&path) {
-        std::thread::spawn(move || {
-            for _ in listener.incoming() {
-                let _ = sender.send(sirius_audio_tray::Action::Show);
-            }
-        });
+    ui.queue_count
+        .set_text(&format!("{} tracks", state.borrow().queue.len()));
+}
+
+fn refresh_player(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let client = state.borrow().client.clone();
+    let Ok(player) = client.call::<PlayerStateResult>("player.state", &PlayerStateParams {})
+    else {
+        return;
+    };
+    apply_player_state(ui, state, player);
+}
+
+fn apply_player_state(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, player: PlayerStateResult) {
+    let changed = {
+        let mut st = state.borrow_mut();
+        st.playing = player.state == "playing";
+        st.duration_ms = player.duration_ms;
+        let changed = st.current.as_ref().map(|track| track.id)
+            != player.track.as_ref().map(|track| track.id);
+        st.current = player.track.clone();
+        if (st.volume - player.volume).abs() > 0.001 {
+            st.volume = player.volume;
+        }
+        if (st.position_ms - player.position_ms).abs() > 0 {
+            st.position_ms = player.position_ms;
+        }
+        changed
+    };
+    ui.play_button.set_icon_name(if player.state == "playing" {
+        "media-playback-pause-symbolic"
+    } else {
+        "media-playback-start-symbolic"
+    });
+    if let Some(track) = &player.track {
+        ui.title
+            .set_text(track.title.as_deref().unwrap_or("Untitled"));
+        ui.artist
+            .set_text(track.artist.as_deref().unwrap_or("Unknown artist"));
+        ui.album.set_text(&format!(
+            "{} · {}",
+            track.album.as_deref().unwrap_or("Unknown album"),
+            track.genre.as_deref().unwrap_or("Unknown genre")
+        ));
+    } else {
+        ui.title.set_text("Nothing playing");
+        ui.artist.set_text("Choose a track from the library");
+        ui.album.set_text("");
+    }
+    if (ui.volume.value() - player.volume).abs() > 0.001 {
+        ui.volume.set_value(player.volume);
+    }
+    update_position(ui, player.position_ms, player.duration_ms);
+    if changed {
+        load_art(ui, state, player.track.as_ref());
     }
 }
 
-fn field(ui: &mut egui::Ui, label: &str, value: &mut String, dirty: &mut bool, mixed: bool) {
-    ui.label(
-        RichText::new(label)
-            .size(13.0)
-            .color(rgb(theme::current().text_rgb())),
+fn update_position(ui: &Rc<Ui>, position_ms: i64, duration_ms: i64) {
+    let duration = duration_ms.max(1);
+    ui.progress.set_sensitive(duration_ms > 0);
+    ui.progress.set_range(0.0, duration as f64);
+    ui.progress.set_value(position_ms as f64);
+    ui.elapsed.set_text(&format_time(position_ms));
+    ui.remaining.set_text(&format_time((duration_ms - position_ms).max(0)));
+}
+
+fn load_art(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track: Option<&Track>) {
+    let Some(track) = track else {
+        state.borrow_mut().art_id = None;
+        ui.art.set_filename(None::<&std::path::Path>);
+        return;
+    };
+    if state.borrow().art_id == track.art_id {
+        return;
+    }
+    state.borrow_mut().art_id = track.art_id.clone();
+    let result = state.borrow().client.call::<ArtResult>(
+        "library.art",
+        &ArtParams {
+            track_id: Some(track.id),
+            album_id: None,
+            size: None,
+        },
     );
-    ui.horizontal(|ui| {
-        let response = ui.add(
-            egui::TextEdit::singleline(value)
-                .hint_text(if mixed { "Mixed" } else { "" })
-                .desired_width(260.0),
-        );
-        if response.changed() {
-            *dirty = true;
+    if let Ok(art) = result {
+        if let Some(path) = art.path {
+            ui.art.set_filename(Some(&PathBuf::from(path)));
+        } else {
+            ui.art.set_filename(None::<&std::path::Path>);
         }
-        if ui.small_button("Clear").clicked() {
-            value.clear();
-            *dirty = true;
+    }
+}
+
+fn play_track(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_id: i64) {
+    let client = state.borrow().client.clone();
+    let _: Result<serde_json::Value, _> = client.call(
+        "queue.add",
+        &QueueAddParams {
+            track_ids: vec![track_id],
+            position: None,
+        },
+    );
+    let result = client.call::<serde_json::Value>(
+        "player.play",
+        &PlayerPlayParams {
+            track_id: Some(track_id),
+        },
+    );
+    if let Err(error) = result {
+        set_status(ui, &format!("Playback failed: {error}"));
+    }
+    refresh_player(ui, state);
+    refresh_queue(ui, state);
+}
+
+fn play_tracks(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_ids: Vec<i64>) {
+    let Some(first) = track_ids.first().copied() else {
+        return;
+    };
+    let client = state.borrow().client.clone();
+    let _: Result<serde_json::Value, _> = client.call("queue.clear", &QueueClearParams {});
+    let _: Result<serde_json::Value, _> = client.call(
+        "queue.add",
+        &QueueAddParams {
+            track_ids,
+            position: None,
+        },
+    );
+    let _: Result<serde_json::Value, _> = client.call(
+        "player.play",
+        &PlayerPlayParams {
+            track_id: Some(first),
+        },
+    );
+    refresh_player(ui, state);
+    refresh_queue(ui, state);
+}
+
+fn add_folder(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, parent: &adw::ApplicationWindow) {
+    let dialog = gtk::FileDialog::new();
+    dialog.set_title("Add music folders");
+    dialog.set_modal(true);
+    let u = ui.clone();
+    let s = state.clone();
+    let parent = parent.clone();
+    dialog.select_multiple_folders(
+        Some(&parent),
+        gtk::gio::Cancellable::NONE,
+        move |result| {
+            let Ok(model) = result else {
+                return;
+            };
+            let client = s.borrow().client.clone();
+            let mut folders = 0;
+            for index in 0..model.n_items() {
+                let Some(file) = model
+                    .item(index)
+                    .and_then(|item| item.downcast::<gtk::gio::File>().ok())
+                else {
+                    continue;
+                };
+                let Some(path) = file.path() else {
+                    continue;
+                };
+                let path = path.to_string_lossy().to_string();
+                let _: Result<serde_json::Value, _> =
+                    client.call("library.add_root", &AddRootParams { path: path.clone() });
+                let _: Result<serde_json::Value, _> = client.call(
+                    "library.scan",
+                    &ScanParams {
+                        path: Some(path),
+                        full: None,
+                    },
+                );
+                folders += 1;
+            }
+            set_status(&u, &format!("Scanning {folders} folder(s)"));
+        },
+    );
+}
+
+fn rescan_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let client = state.borrow().client.clone();
+    let result = client.call::<LibraryRootsResult>("library.roots", &EmptyParams {});
+    let Ok(roots) = result else {
+        set_status(ui, "Could not read music folders");
+        return;
+    };
+    if roots.roots.is_empty() {
+        set_status(ui, "Add a music folder first");
+        return;
+    }
+    let count = roots.roots.len();
+    for root in roots.roots {
+        let _: Result<serde_json::Value, _> = client.call(
+            "library.scan",
+            &ScanParams {
+                path: Some(root.path),
+                full: None,
+            },
+        );
+    }
+    set_status(ui, &format!("Rescanning {count} folder(s)"));
+}
+
+fn rename_playlist_dialog(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let Some(id) = state.borrow().selected_playlist else {
+        set_status(ui, "Select a playlist first");
+        return;
+    };
+    let current = state.borrow().playlist_name.clone();
+    let dialog = gtk::Window::builder()
+        .title("Rename playlist")
+        .transient_for(&ui.window)
+        .modal(true)
+        .default_width(380)
+        .build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    content.set_margin_top(18);
+    content.set_margin_bottom(18);
+    content.set_margin_start(18);
+    content.set_margin_end(18);
+    let entry = gtk::Entry::new();
+    entry.set_text(&current);
+    entry.set_activates_default(true);
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    buttons.set_halign(gtk::Align::End);
+    let cancel = gtk::Button::with_label("Cancel");
+    let apply = gtk::Button::with_label("Rename");
+    apply.add_css_class("suggested-action");
+    buttons.append(&cancel);
+    buttons.append(&apply);
+    content.append(&entry);
+    content.append(&buttons);
+    dialog.set_child(Some(&content));
+    dialog.set_default_widget(Some(&apply));
+    let d = dialog.clone();
+    cancel.connect_clicked(move |_| d.close());
+    let u = ui.clone();
+    let s = state.clone();
+    let e = entry.clone();
+    let d = dialog.clone();
+    apply.connect_clicked(move |_| {
+        let name = e.text().trim().to_string();
+        if name.is_empty() {
+            set_status(&u, "Enter a playlist name");
+            return;
+        }
+        let client = s.borrow().client.clone();
+        if client
+            .call::<PlaylistCreateResult>(
+                "playlist.rename",
+                &PlaylistRenameParams { id, name },
+            )
+            .is_ok()
+        {
+            d.close();
+            refresh_playlists(&u, &s);
+            refresh_playlist_page(&u, &s);
+            set_status(&u, "Playlist renamed");
+        } else {
+            set_status(&u, "Could not rename playlist");
         }
     });
-    ui.end_row();
+    dialog.present();
 }
 
-fn mixed_text(tracks: &[Track], get: &dyn Fn(&Track) -> Option<String>) -> (String, bool) {
-    let values: Vec<Option<String>> = tracks.iter().map(get).collect();
-    let mixed = values.iter().skip(1).any(|value| value != &values[0]);
-    if mixed {
-        (String::new(), true)
+fn delete_playlist_dialog(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let Some(id) = state.borrow().selected_playlist else {
+        set_status(ui, "Select a playlist first");
+        return;
+    };
+    let name = state.borrow().playlist_name.clone();
+    let dialog = gtk::Window::builder()
+        .title("Delete playlist")
+        .transient_for(&ui.window)
+        .modal(true)
+        .default_width(380)
+        .build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    content.set_margin_top(18);
+    content.set_margin_bottom(18);
+    content.set_margin_start(18);
+    content.set_margin_end(18);
+    let label = gtk::Label::new(Some(&format!("Delete playlist \"{name}\"?")));
+    label.set_wrap(true);
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    buttons.set_halign(gtk::Align::End);
+    let cancel = gtk::Button::with_label("Cancel");
+    let delete = gtk::Button::with_label("Delete");
+    delete.add_css_class("destructive-action");
+    buttons.append(&cancel);
+    buttons.append(&delete);
+    content.append(&label);
+    content.append(&buttons);
+    dialog.set_child(Some(&content));
+    let d = dialog.clone();
+    cancel.connect_clicked(move |_| d.close());
+    let u = ui.clone();
+    let s = state.clone();
+    let d = dialog.clone();
+    delete.connect_clicked(move |_| {
+        let client = s.borrow().client.clone();
+        if client
+            .call::<serde_json::Value>(
+                "playlist.delete",
+                &PlaylistDeleteParams { id },
+            )
+            .is_ok()
+        {
+            s.borrow_mut().selected_playlist = None;
+            choose_view(&u, &s, View::Library);
+            refresh_playlists(&u, &s);
+            d.close();
+            set_status(&u, "Playlist deleted");
+        } else {
+            set_status(&u, "Could not delete playlist");
+        }
+    });
+    dialog.present();
+}
+
+fn add_selected_to_playlist(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, playlist_id: i64) {
+    let track_ids = {
+        let st = state.borrow();
+        selected_visible(&st.visible, &st.selected)
+    };
+    if track_ids.is_empty() {
+        set_status(ui, "Select tracks from the visible results first");
+        return;
+    }
+    let client = state.borrow().client.clone();
+    let result = client.call::<serde_json::Value>(
+        "playlist.add",
+        &PlaylistAddParams {
+            id: playlist_id,
+            track_ids: track_ids.clone(),
+            position: None,
+        },
+    );
+    if result.is_ok() {
+        state.borrow_mut().selected.clear();
+        state.borrow_mut().selection_anchor = None;
+        state.borrow_mut().selection_focus = None;
+        update_selection_ui(ui, state);
+        refresh_playlists(ui, state);
+        refresh_playlist_page(ui, state);
+        set_status(
+            ui,
+            &format!("Added {} track(s) to the playlist", track_ids.len()),
+        );
     } else {
-        (
-            values
-                .first()
-                .and_then(|value| value.clone())
-                .unwrap_or_default(),
-            false,
-        )
+        set_status(ui, "Could not add selected tracks");
     }
 }
 
-fn mixed_number(tracks: &[Track], get: &dyn Fn(&Track) -> Option<i64>) -> (String, bool) {
-    let values: Vec<Option<i64>> = tracks.iter().map(get).collect();
-    let mixed = values.iter().skip(1).any(|value| value != &values[0]);
-    if mixed {
-        (String::new(), true)
+fn choose_view(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, view: View) {
+    state.borrow_mut().view = view;
+    ui.stack.set_visible_child_name(match view {
+        View::Library => "library",
+        View::Queue => "queue",
+        View::Playlist => "playlist",
+    });
+    if view == View::Library {
+        ui.nav_library.add_css_class("active");
     } else {
-        (
-            values
-                .first()
-                .and_then(|value| *value)
-                .map(|value| value.to_string())
-                .unwrap_or_default(),
-            false,
-        )
+        ui.nav_library.remove_css_class("active");
     }
-}
-
-fn selection_fill() -> Color32 {
-    rgb(theme::current().accent_light_rgb())
-}
-
-fn rgb(value: (u8, u8, u8)) -> Color32 {
-    Color32::from_rgb(value.0, value.1, value.2)
-}
-
-fn parse_hex(value: &str) -> Option<Color32> {
-    let value = value.strip_prefix('#')?;
-    if value.len() != 6 {
-        return None;
+    if view == View::Queue {
+        ui.nav_queue.add_css_class("active");
+    } else {
+        ui.nav_queue.remove_css_class("active");
     }
-    Some(Color32::from_rgb(
-        u8::from_str_radix(&value[0..2], 16).ok()?,
-        u8::from_str_radix(&value[2..4], 16).ok()?,
-        u8::from_str_radix(&value[4..6], 16).ok()?,
-    ))
+    if view == View::Playlist {
+        refresh_playlist_page(ui, state);
+    }
+    refresh_sidebar_playlists(ui, state);
+}
+
+fn set_status(ui: &Rc<Ui>, text: &str) {
+    ui.status.set_text(text);
 }
 
 fn format_time(ms: i64) -> String {
@@ -2481,55 +1366,393 @@ fn format_time(ms: i64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-fn window_config_path() -> PathBuf {
-    if let Ok(config) = std::env::var("XDG_CONFIG_HOME") {
-        return PathBuf::from(config).join("sirius-audio/bellatrix-window.json");
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home).join(".config/sirius-audio/bellatrix-window.json");
-    }
-    PathBuf::from("bellatrix-window.json")
+fn wire_navigation(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let u = ui.clone();
+    let s = state.clone();
+    ui.nav_library
+        .connect_clicked(move |_| choose_view(&u, &s, View::Library));
+    let u = ui.clone();
+    let s = state.clone();
+    ui.nav_queue.connect_clicked(move |_| {
+        refresh_queue(&u, &s);
+        choose_view(&u, &s, View::Queue);
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    ui.playlist_drop.connect_selected_notify(move |drop| {
+        if s.borrow().suppress_target {
+            return;
+        }
+        let index = drop.selected() as usize;
+        let id = s
+            .borrow()
+            .playlists
+            .get(index)
+            .map(|playlist| playlist.id);
+        s.borrow_mut().selection_target = id;
+        update_selection_ui(&u, &s);
+    });
 }
 
-fn load_window_size() -> Option<(i32, i32)> {
-    let content = std::fs::read_to_string(window_config_path()).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&content).ok()?;
-    let width = value.get("width").and_then(serde_json::Value::as_i64)? as i32;
-    let height = value.get("height").and_then(serde_json::Value::as_i64)? as i32;
-    if width >= 900 && height >= 600 {
-        Some((width, height))
+fn wire_library(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    select_all: &gtk::Button,
+    clear_selection: &gtk::Button,
+) {
+    let u = ui.clone();
+    let s = state.clone();
+    ui.search_entry.connect_search_changed(move |entry| {
+        {
+            let mut st = s.borrow_mut();
+            st.search = entry.text().to_string();
+            recompute_visible(&mut st);
+        }
+        render_library(&u, &s);
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    ui.field_drop.connect_selected_notify(move |drop| {
+        {
+            let mut st = s.borrow_mut();
+            st.search_field = SearchField::from_index(drop.selected());
+            recompute_visible(&mut st);
+        }
+        render_library(&u, &s);
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    ui.sort_drop.connect_selected_notify(move |drop| {
+        {
+            let mut st = s.borrow_mut();
+            st.sort = SortKey::from_index(drop.selected());
+            recompute_visible(&mut st);
+        }
+        render_library(&u, &s);
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    ui.sort_dir.connect_clicked(move |_| {
+        {
+            let mut st = s.borrow_mut();
+            st.sort_ascending = !st.sort_ascending;
+            recompute_visible(&mut st);
+        }
+        ui_sort_button(&u, &s);
+        render_library(&u, &s);
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    select_all.connect_clicked(move |_| {
+        {
+            let mut st = s.borrow_mut();
+            st.selected = st.selection_order.iter().copied().collect();
+            st.selection_anchor = st.selection_order.first().copied();
+            st.selection_focus = st.selection_order.last().copied();
+        }
+        update_selection_ui(&u, &s);
+        u.library_list.grab_focus();
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    clear_selection.connect_clicked(move |_| {
+        {
+            let mut st = s.borrow_mut();
+            st.selected.clear();
+            st.selection_anchor = None;
+            st.selection_focus = None;
+        }
+        update_selection_ui(&u, &s);
+        u.library_list.grab_focus();
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    ui.library_list.add_controller({
+        let u = u.clone();
+        let s = s.clone();
+        let controller = gtk::EventControllerKey::new();
+        controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+        controller.connect_key_pressed(move |controller, key, _, _| {
+            if !controller
+                .current_event_state()
+                .contains(gdk::ModifierType::SHIFT_MASK)
+            {
+                return glib::Propagation::Proceed;
+            }
+            let delta = match key {
+                gdk::Key::Up => -1,
+                gdk::Key::Down => 1,
+                _ => return glib::Propagation::Proceed,
+            };
+            let mut st = s.borrow_mut();
+            let order = st.selection_order.clone();
+            if order.is_empty() {
+                return glib::Propagation::Stop;
+            }
+            let anchor = st.selection_anchor.unwrap_or(order[0]);
+            let focus = st.selection_focus.unwrap_or(anchor);
+            let Some(focus_index) = order.iter().position(|id| *id == focus) else {
+                return glib::Propagation::Stop;
+            };
+            let next = focus_index as i32 + delta;
+            if next < 0 || next as usize >= order.len() {
+                return glib::Propagation::Stop;
+            }
+            let next_id = order[next as usize];
+            let ids = range_ids(&order, anchor, next_id);
+            st.selected = ids.into_iter().collect();
+            st.selection_anchor = Some(anchor);
+            st.selection_focus = Some(next_id);
+            drop(st);
+            update_selection_ui(&u, &s);
+            glib::Propagation::Stop
+        });
+        controller
+    });
+}
+
+fn ui_sort_button(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    ui.sort_dir.set_icon_name(if state.borrow().sort_ascending {
+        "view-sort-ascending-symbolic"
     } else {
-        None
+        "view-sort-descending-symbolic"
+    });
+}
+
+fn wire_playlists(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    play_playlist: &gtk::Button,
+    rename_playlist: &gtk::Button,
+    delete_playlist: &gtk::Button,
+) {
+    let u = ui.clone();
+    let s = state.clone();
+    ui.new_playlist_entry.connect_activate(move |entry| {
+        create_playlist(&u, &s, entry);
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    play_playlist.connect_clicked(move |_| {
+        let ids: Vec<i64> = s
+            .borrow()
+            .playlist_entries
+            .iter()
+            .map(|entry| entry.track.id)
+            .collect();
+        if ids.is_empty() {
+            set_status(&u, "Playlist is empty");
+        } else {
+            play_tracks(&u, &s, ids);
+        }
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    rename_playlist.connect_clicked(move |_| rename_playlist_dialog(&u, &s));
+    let u = ui.clone();
+    let s = state.clone();
+    delete_playlist.connect_clicked(move |_| delete_playlist_dialog(&u, &s));
+    let u = ui.clone();
+    let s = state.clone();
+    ui.add_selected.connect_clicked(move |_| {
+        let target = s.borrow().selection_target;
+        if let Some(target) = target {
+            add_selected_to_playlist(&u, &s, target);
+        } else {
+            set_status(&u, "Create a playlist first");
+        }
+    });
+}
+
+fn create_playlist(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, entry: &gtk::Entry) {
+    let name = entry.text().trim().to_string();
+    if name.is_empty() {
+        set_status(ui, "Enter a playlist name");
+        return;
+    }
+    let client = state.borrow().client.clone();
+    match client.call::<PlaylistCreateResult>(
+        "playlist.create",
+        &PlaylistCreateParams { name },
+    ) {
+        Ok(created) => {
+            entry.set_text("");
+            state.borrow_mut().selection_target = Some(created.id);
+            refresh_playlists(ui, state);
+            set_status(ui, &format!("Created playlist {}", created.name));
+        }
+        Err(error) => set_status(ui, &format!("Could not create playlist: {error}")),
     }
 }
 
-fn save_window_size(width: i32, height: i32) {
-    let path = window_config_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let value = serde_json::json!({ "width": width, "height": height });
-    let _ = std::fs::write(
-        path,
-        serde_json::to_string_pretty(&value).unwrap_or_default(),
-    );
+fn wire_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, clear_queue: &gtk::Button) {
+    let u = ui.clone();
+    let s = state.clone();
+    clear_queue.connect_clicked(move |_| {
+        let client = s.borrow().client.clone();
+        let _: Result<serde_json::Value, _> = client.call("queue.clear", &QueueClearParams {});
+        refresh_queue(&u, &s);
+    });
 }
 
-fn main() -> eframe::Result<()> {
-    if std::env::args().any(|arg| arg == "--version") {
-        println!("bellatrix {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
-    }
-    let (width, height) = load_window_size().unwrap_or((1280, 820));
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([width as f32, height as f32])
-            .with_min_inner_size([900.0, 600.0]),
-        ..Default::default()
-    };
-    eframe::run_native(
-        "Bellatrix",
-        options,
-        Box::new(|cc| Ok(Box::new(Bellatrix::new(cc)))),
-    )
+fn wire_sidebar(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    window: &adw::ApplicationWindow,
+    refresh_button: &gtk::Button,
+    add_folder_button: &gtk::Button,
+    rescan_button: &gtk::Button,
+    create_playlist_button: &gtk::Button,
+) {
+    let u = ui.clone();
+    let s = state.clone();
+    refresh_button.connect_clicked(move |_| {
+        refresh_library(&u, &s);
+        refresh_playlists(&u, &s);
+        refresh_queue(&u, &s);
+        refresh_player(&u, &s);
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    create_playlist_button.connect_clicked(move |_| {
+        let entry = u.new_playlist_entry.clone();
+        create_playlist(&u, &s, &entry);
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    let parent = window.clone();
+    add_folder_button.connect_clicked(move |_| add_folder(&u, &s, &parent));
+    let u = ui.clone();
+    let s = state.clone();
+    rescan_button.connect_clicked(move |_| rescan_library(&u, &s));
+}
+
+fn wire_player(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    previous: &gtk::Button,
+    next: &gtk::Button,
+    play_button: &gtk::Button,
+) {
+    let u = ui.clone();
+    let s = state.clone();
+    play_button.connect_clicked(move |_| {
+        let client = s.borrow().client.clone();
+        let playing = s.borrow().playing;
+        let result: Result<serde_json::Value, _> = if playing {
+            client.call("player.pause", &EmptyParams {})
+        } else {
+            client.call("player.play", &PlayerPlayParams { track_id: None })
+        };
+        if let Err(error) = result {
+            set_status(&u, &format!("Playback failed: {error}"));
+        }
+        refresh_player(&u, &s);
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    previous.connect_clicked(move |_| {
+        let client = s.borrow().client.clone();
+        let _: Result<serde_json::Value, _> = client.call("player.previous", &EmptyParams {});
+        refresh_player(&u, &s);
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    next.connect_clicked(move |_| {
+        let client = s.borrow().client.clone();
+        let _: Result<serde_json::Value, _> = client.call("player.next", &EmptyParams {});
+        refresh_player(&u, &s);
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    ui.volume.connect_value_changed(move |scale| {
+        let client = s.borrow().client.clone();
+        let _: Result<serde_json::Value, _> = client.call(
+            "player.volume",
+            &PlayerVolumeParams {
+                volume: scale.value(),
+            },
+        );
+        let _ = &u;
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    ui.progress.connect_change_value(move |_, _, value| {
+        let duration = s.borrow().duration_ms;
+        if duration > 0 {
+            {
+                let mut st = s.borrow_mut();
+                st.seeking = true;
+                st.seek_grace = 5;
+            }
+            let client = s.borrow().client.clone();
+            let _: Result<serde_json::Value, _> = client.call_value(
+                "player.seek",
+                serde_json::json!({ "position_ms": value as i64 }),
+            );
+        }
+        let _ = &u;
+        glib::Propagation::Proceed
+    });
+}
+
+fn wire_events(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, events: Receiver<Event>) {
+    let ui = ui.clone();
+    let state = state.clone();
+    glib::timeout_add_local(Duration::from_millis(80), move || {
+        let mut pending = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            pending.push(event);
+        }
+        for event in pending {
+            match event.method.as_str() {
+                "player.position" => {
+                    let duration = state.borrow().duration_ms;
+                    if let Some(position) = event
+                        .params
+                        .get("position_ms")
+                        .and_then(serde_json::Value::as_i64)
+                    {
+                        let mut st = state.borrow_mut();
+                        if st.seeking {
+                            if st.seek_grace > 0 {
+                                st.seek_grace -= 1;
+                            }
+                            if st.seek_grace == 0 {
+                                st.seeking = false;
+                            }
+                        }
+                        let seeking = st.seeking;
+                        st.position_ms = position;
+                        drop(st);
+                        if !seeking {
+                            update_position(&ui, position, duration);
+                        }
+                    }
+                }
+                "player.state" => refresh_player(&ui, &state),
+                "playlist.changed" => {
+                    refresh_playlists(&ui, &state);
+                }
+                "queue.changed" => refresh_queue(&ui, &state),
+                "scan" => {
+                    let scan_state = event
+                        .params
+                        .get("state")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("scanning");
+                    set_status(&ui, &format!("Library {scan_state}"));
+                    if scan_state == "complete" || scan_state == "failed" {
+                        refresh_library(&ui, &state);
+                        refresh_playlists(&ui, &state);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !state.borrow().client.is_connected() {
+            set_status(&ui, "Daemon connection lost");
+        }
+        ControlFlow::Continue
+    });
 }

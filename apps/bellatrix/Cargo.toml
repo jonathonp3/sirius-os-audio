@@ -7,12 +7,10 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-eframe = "0.31"
-egui = "0.31"
-rfd = "0.18"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+gtk4 = { version = "0.11", features = ["v4_12"] }
+libadwaita = { version = "0.9", features = ["v1_4"] }
+glib = "0.22"
 serde_json = "1"
 sirius-audio-client = { path = "../../crates/client" }
 sirius-audio-protocol = { path = "../../crates/protocol" }
 sirius-audio-theme = { path = "../../crates/theme" }
-sirius-audio-tray = { path = "../../crates/tray" }
