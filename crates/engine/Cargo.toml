@@ -26,7 +26,7 @@ pathdiff = "0.2"
 rodio = { version = "0.20", features = ["symphonia-all"] }
 rustfft = "6"
 opus-pure = "0.2"
-symphonia = { version = "0.5", features = ["aac", "isomp4", "flac", "mp3", "vorbis", "wav", "pcm", "adpcm", "mkv"] }
+symphonia = { version = "0.5", features = ["aac", "alac", "isomp4", "flac", "mp3", "vorbis", "wav", "pcm", "adpcm", "mkv"] }
 sirius-audio-protocol = { path = "../protocol" }
 
 [dev-dependencies]

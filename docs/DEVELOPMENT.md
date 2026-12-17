@@ -34,7 +34,7 @@ Rules that follow from the architecture:
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --locked
-cargo build --release --locked -p sirius-audio
+cargo build --release --locked -p sirius-audio-engine
 ```
 
 Run the GUI build too when touching an app:
@@ -55,9 +55,9 @@ the change. Fix the cause; do not route around CI.
   never require a real sound card.
 - Protocol: round-trip serialization tests for every request, response and
   event; unknown fields must be ignored.
-- Fixtures: small generated WAV files with known tags, plus one FLAC/MP3
-  fixture only if the repository can keep it tiny and licensed. Do not commit a
-  music library.
+- Fixtures: small generated WAV files with known tags, plus small FLAC, MP3,
+  M4A and ALAC fixtures only if the repository can keep them tiny and licensed.
+  Do not commit a music library.
 - GUI: compile checks in CI; manual acceptance outside the sandbox. The agent
   sandbox has no display and no audio device, so an agent cannot claim playback
   or UI verification.

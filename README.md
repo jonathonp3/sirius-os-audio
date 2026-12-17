@@ -14,7 +14,7 @@ daemon. Add music in one app and it is available in the other immediately.
 
 ## Features
 
-- Local FLAC, AAC/M4A, MP3, Opus/WebM and Ogg playback
+- Local FLAC, AAC/M4A, Apple Lossless (ALAC/M4A) and `.alac`, MP3, Opus/WebM and Ogg playback
 - Gapless scheduling and optional crossfade
 - Multiple library roots
 - Library search across title, artist, album, year, genre and path
@@ -38,8 +38,8 @@ https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest
 You need both files if you want both apps:
 
 ```text
-Rigel-0.1.33.AppImage
-Bellatrix-0.2.3.AppImage
+Rigel-0.1.34.AppImage
+Bellatrix-0.2.4.AppImage
 ```
 
 The same download → verify → run pattern works for either app, just like
@@ -59,8 +59,8 @@ files from the latest release. Put them in `~/Applications`.
 
 ```bash
 cd ~/Applications
-sha256sum -c Rigel-0.1.33.AppImage.sha256
-sha256sum -c Bellatrix-0.2.3.AppImage.sha256
+sha256sum -c Rigel-0.1.34.AppImage.sha256
+sha256sum -c Bellatrix-0.2.4.AppImage.sha256
 ```
 
 Both commands should print `OK`.
@@ -68,15 +68,15 @@ Both commands should print `OK`.
 ### 3. Make them executable
 
 ```bash
-chmod +x ~/Applications/Rigel-0.1.33.AppImage
-chmod +x ~/Applications/Bellatrix-0.2.3.AppImage
+chmod +x ~/Applications/Rigel-0.1.34.AppImage
+chmod +x ~/Applications/Bellatrix-0.2.4.AppImage
 ```
 
 ### 4. Run
 
 ```bash
-~/Applications/Rigel-0.1.33.AppImage
-~/Applications/Bellatrix-0.2.3.AppImage
+~/Applications/Rigel-0.1.34.AppImage
+~/Applications/Bellatrix-0.2.4.AppImage
 ```
 
 You can also double-click an AppImage in Files. If your desktop asks whether to
@@ -95,9 +95,9 @@ For each app, for example Rigel:
 
 1. Open **Gearlever**.
 2. Choose **Add AppImage** / **Install**.
-3. Select `~/Applications/Rigel-0.1.33.AppImage`.
+3. Select `~/Applications/Rigel-0.1.34.AppImage`.
 4. Turn on integration when prompted.
-5. Repeat with `Bellatrix-0.2.3.AppImage`.
+5. Repeat with `Bellatrix-0.2.4.AppImage`.
 
 After integration, Rigel and Bellatrix appear in the application grid like any
 other native app. This is the same integration flow used for other AppImages
@@ -127,7 +127,7 @@ for verification.
 If an AppImage says it cannot mount, try:
 
 ```bash
-./Rigel-0.1.33.AppImage --appimage-extract-and-run
+./Rigel-0.1.34.AppImage --appimage-extract-and-run
 ```
 
 That extracts the AppImage to a temporary directory and runs it without FUSE.

@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::file::{AudioFile, TaggedFile, TaggedFileExt};
 use lofty::picture::PictureType;
-use lofty::read_from_path;
+use lofty::probe::Probe;
 use lofty::tag::{Accessor, ItemKey};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -24,7 +24,7 @@ use sirius_audio_protocol::library::{
 use sirius_audio_protocol::methods::{ScanStatusResult, Track};
 
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "flac", "mp3", "ogg", "opus", "webm", "wav", "m4a", "m4v", "mp4", "aac",
+    "flac", "mp3", "ogg", "opus", "webm", "wav", "m4a", "m4v", "mp4", "aac", "alac",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -293,6 +293,10 @@ pub fn remove_root(conn: &Connection, path: &Path, purge: bool) -> Result<bool> 
     Ok(removed)
 }
 
+fn read_tagged(path: &Path) -> lofty::error::Result<TaggedFile> {
+    Probe::open(path)?.guess_file_type()?.read()
+}
+
 fn extension(path: &Path) -> Option<String> {
     path.extension()
         .and_then(|value| value.to_str())
@@ -464,7 +468,7 @@ fn read_webm_meta(path: &Path) -> std::result::Result<TrackMeta, EngineError> {
 }
 
 fn read_meta(path: &Path, art_dir: Option<&Path>) -> std::result::Result<TrackMeta, EngineError> {
-    let tagged = match read_from_path(path) {
+    let tagged = match read_tagged(path) {
         Ok(tagged) => tagged,
         Err(error) => {
             if path
@@ -821,6 +825,23 @@ mod tests {
             .unwrap();
         assert_eq!(count, 0);
     }
+    #[test]
+    fn scans_apple_lossless_files() {
+        let (dir, conn) = temp_db();
+        let library = dir.path().join("music");
+        std::fs::create_dir_all(&library).unwrap();
+        std::fs::copy("tests/fixtures/tone.alac", library.join("tone.alac")).unwrap();
+        add_root(&conn, &library).unwrap();
+        let report = scan(&conn, &library, false, None).unwrap();
+        assert_eq!(report.files_seen, 1);
+        assert_eq!(report.tracks_added, 1);
+        assert_eq!(report.errors, 0);
+        let format: String = conn
+            .query_row("SELECT format FROM tracks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(format, "alac");
+    }
+
     #[test]
     fn searches_and_aggregates_albums_and_artists() {
         let (_dir, conn) = temp_db();

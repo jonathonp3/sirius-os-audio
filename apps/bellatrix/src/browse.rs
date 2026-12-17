@@ -16,7 +16,8 @@ pub enum SearchField {
 }
 
 impl SearchField {
-    pub const LABELS: [&'static str; 6] = ["All fields", "Album", "Year", "Genre", "Title", "Artist"];
+    pub const LABELS: [&'static str; 6] =
+        ["All fields", "Album", "Year", "Genre", "Title", "Artist"];
 
     pub fn from_index(index: u32) -> Self {
         match index {
@@ -84,12 +85,7 @@ fn matches(track: &Track, query: &str, field: SearchField) -> bool {
     if query.is_empty() {
         return true;
     }
-    let contains = |value: Option<&str>| {
-        value
-            .unwrap_or_default()
-            .to_lowercase()
-            .contains(query)
-    };
+    let contains = |value: Option<&str>| value.unwrap_or_default().to_lowercase().contains(query);
     match field {
         SearchField::Album => contains(track.album.as_deref()),
         SearchField::Year => track
@@ -184,7 +180,7 @@ mod tests {
             artist: Some("Artist".into()),
             album: Some(album.into()),
             album_artist: Some("Artist".into()),
-            track_no: Some(id as i64),
+            track_no: Some(id),
             disc_no: Some(1),
             year: Some(year),
             genre: Some(genre.into()),
@@ -204,11 +200,33 @@ mod tests {
             track(1, "One", "Club Classics", 1998, "Trance"),
             track(2, "Two", "Other", 2004, "House"),
         ];
-        assert_eq!(filter_and_sort(&library, "trance", SearchField::All, SortKey::Album, true).len(), 1);
-        assert_eq!(filter_and_sort(&library, "trance", SearchField::Genre, SortKey::Album, true).len(), 1);
-        assert_eq!(filter_and_sort(&library, "1998", SearchField::Year, SortKey::Album, true).len(), 1);
-        assert_eq!(filter_and_sort(&library, "classics", SearchField::Album, SortKey::Album, true).len(), 1);
-        assert_eq!(filter_and_sort(&library, "2004", SearchField::Genre, SortKey::Album, true).len(), 0);
+        assert_eq!(
+            filter_and_sort(&library, "trance", SearchField::All, SortKey::Album, true).len(),
+            1
+        );
+        assert_eq!(
+            filter_and_sort(&library, "trance", SearchField::Genre, SortKey::Album, true).len(),
+            1
+        );
+        assert_eq!(
+            filter_and_sort(&library, "1998", SearchField::Year, SortKey::Album, true).len(),
+            1
+        );
+        assert_eq!(
+            filter_and_sort(
+                &library,
+                "classics",
+                SearchField::Album,
+                SortKey::Album,
+                true
+            )
+            .len(),
+            1
+        );
+        assert_eq!(
+            filter_and_sort(&library, "2004", SearchField::Genre, SortKey::Album, true).len(),
+            0
+        );
     }
 
     #[test]
@@ -219,12 +237,18 @@ mod tests {
             track(3, "B", "Alpha", 2004, "House"),
         ];
         let sorted = filter_and_sort(&library, "", SearchField::All, SortKey::Album, true);
-        assert_eq!(sorted.iter().map(|track| track.id).collect::<Vec<_>>(), vec![2, 3, 1]);
+        assert_eq!(
+            sorted.iter().map(|track| track.id).collect::<Vec<_>>(),
+            vec![2, 3, 1]
+        );
     }
 
     #[test]
     fn selection_is_visible_only_and_ordered() {
-        let visible = vec![track(1, "A", "X", 2000, "House"), track(2, "B", "X", 2000, "House")];
+        let visible = vec![
+            track(1, "A", "X", 2000, "House"),
+            track(2, "B", "X", 2000, "House"),
+        ];
         let selected = HashSet::from([2, 99]);
         assert_eq!(selected_visible(&visible, &selected), vec![2]);
     }
