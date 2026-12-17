@@ -78,14 +78,14 @@ impl Default for PlaybackEngine {
     }
 }
 
-fn is_aac_like(path: &Path) -> bool {
+fn is_mp4_audio(path: &Path) -> bool {
     matches!(
         path.extension()
             .and_then(|value| value.to_str())
             .unwrap_or("")
             .to_ascii_lowercase()
             .as_str(),
-        "m4a" | "m4v" | "mp4" | "aac"
+        "m4a" | "m4v" | "mp4" | "aac" | "alac"
     )
 }
 
@@ -217,11 +217,16 @@ fn try_decode_webm_opus(path: &Path, offset_ms: i64) -> Result<Option<SamplesBuf
     Ok(Some(SamplesBuffer::new(channels as u16, 48_000, samples)))
 }
 
-fn decode_aac(path: &Path, offset_ms: i64) -> Result<SamplesBuffer<i16>> {
+fn decode_mp4_audio(path: &Path, offset_ms: i64) -> Result<SamplesBuffer<i16>> {
     let file = Box::new(File::open(path)?);
     let stream = MediaSourceStream::new(file, Default::default());
     let mut hint = Hint::new();
     if let Some(extension) = path.extension().and_then(|value| value.to_str()) {
+        let extension = if extension.eq_ignore_ascii_case("alac") {
+            "m4a"
+        } else {
+            extension
+        };
         hint.with_extension(extension);
     }
     let probed = symphonia::default::get_probe()
@@ -436,8 +441,11 @@ impl PlaybackEngine {
                 try_decode_ogg_opus(path, if index == 0 { offset_ms } else { 0 })?
             {
                 Box::new(ogg)
-            } else if is_aac_like(path) {
-                Box::new(decode_aac(path, if index == 0 { offset_ms } else { 0 })?)
+            } else if is_mp4_audio(path) {
+                Box::new(decode_mp4_audio(
+                    path,
+                    if index == 0 { offset_ms } else { 0 },
+                )?)
             } else {
                 let file = File::open(path)?;
                 let decoder = Decoder::new(BufReader::new(file)).map_err(|error| {
@@ -1159,10 +1167,21 @@ mod tests {
     }
 
     #[test]
+    fn null_transport_handles_alac() {
+        let path = Path::new("tests/fixtures/tone.alac");
+        let mut engine = PlaybackEngine::null();
+        engine.play(track(path), path).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(engine.state().state, "playing");
+        assert!(engine.position_ms() > 0);
+        engine.stop();
+    }
+
+    #[test]
     fn sequence_advances_from_aac_to_flac() {
         let shared = Arc::new(Mutex::new(stopped_state()));
         let sequence = Arc::new(Mutex::new((None, 0)));
-        let aac = decode_aac(Path::new("tests/fixtures/tone.m4a"), 0).unwrap();
+        let aac = decode_mp4_audio(Path::new("tests/fixtures/tone.m4a"), 0).unwrap();
         let flac = Decoder::new(BufReader::new(
             File::open("tests/fixtures/tone.flac").unwrap(),
         ))
@@ -1247,10 +1266,23 @@ mod tests {
 
     #[test]
     fn decodes_the_aac_fixture() {
-        let source = decode_aac(Path::new("tests/fixtures/tone.m4a"), 0).unwrap();
+        let source = decode_mp4_audio(Path::new("tests/fixtures/tone.m4a"), 0).unwrap();
         assert_eq!(source.sample_rate(), 44100);
         assert_eq!(source.channels(), 1);
         assert!(source.count() > 0);
+    }
+
+    #[test]
+    fn decodes_the_alac_fixture() {
+        let directory = tempfile::tempdir().unwrap();
+        let m4a = directory.path().join("tone.m4a");
+        std::fs::copy("tests/fixtures/tone.alac", &m4a).unwrap();
+        for fixture in [Path::new("tests/fixtures/tone.alac"), m4a.as_path()] {
+            let source = decode_mp4_audio(fixture, 0).unwrap();
+            assert_eq!(source.sample_rate(), 44100, "{}", fixture.display());
+            assert_eq!(source.channels(), 1, "{}", fixture.display());
+            assert!(source.count() > 0, "{}", fixture.display());
+        }
     }
 
     #[test]

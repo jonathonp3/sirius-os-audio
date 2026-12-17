@@ -4,8 +4,9 @@ use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 
 use lofty::config::WriteOptions;
-use lofty::file::TaggedFileExt;
+use lofty::file::{TaggedFile, TaggedFileExt};
 use lofty::picture::{MimeType, Picture, PictureType};
+use lofty::probe::Probe;
 use lofty::tag::{ItemKey, Tag, TagExt};
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
@@ -18,6 +19,10 @@ use sirius_audio_protocol::library::{
 
 const MAX_TRACKS: usize = 50;
 const MAX_ART: usize = 20 * 1024 * 1024;
+
+fn read_tagged(path: &Path) -> lofty::error::Result<TaggedFile> {
+    Probe::open(path)?.guess_file_type()?.read()
+}
 
 fn now() -> i64 {
     std::time::SystemTime::now()
@@ -179,8 +184,7 @@ fn apply_cover(
 }
 
 fn verify(path: &Path, fields: &TagFields) -> std::result::Result<(), TagFailure> {
-    let tagged =
-        lofty::read_from_path(path).map_err(|error| fail(0, "verify_failed", error.to_string()))?;
+    let tagged = read_tagged(path).map_err(|error| fail(0, "verify_failed", error.to_string()))?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
     let check = |key: ItemKey, expected: &Option<Option<String>>| {
         let actual = tag
@@ -275,7 +279,7 @@ fn update_one(
     }
     if !matches!(
         extension.as_str(),
-        "flac" | "mp3" | "ogg" | "opus" | "m4a" | "m4v" | "mp4" | "aac" | "webm"
+        "flac" | "mp3" | "ogg" | "opus" | "m4a" | "m4v" | "mp4" | "aac" | "alac" | "webm"
     ) {
         return Err(fail(
             track_id,
@@ -298,8 +302,8 @@ fn update_one(
     fs::set_permissions(&temp, metadata.permissions())
         .map_err(|error| fail(track_id, "write_failed", error.to_string()))?;
     let result = (|| {
-        let tagged = lofty::read_from_path(&temp)
-            .map_err(|error| fail(track_id, "invalid_tag", error.to_string()))?;
+        let tagged =
+            read_tagged(&temp).map_err(|error| fail(track_id, "invalid_tag", error.to_string()))?;
         let tag_type = tagged.primary_tag_type();
         let mut tag = tagged
             .primary_tag()
@@ -583,6 +587,41 @@ mod tests {
             crate::library::track(&conn, id).unwrap().unwrap().title,
             None
         );
+    }
+
+    #[test]
+    fn updates_an_alac_track() {
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("music");
+        std::fs::create_dir_all(&music).unwrap();
+        let track = music.join("tone.alac");
+        std::fs::copy("tests/fixtures/tone.alac", &track).unwrap();
+        let conn = open_and_migrate(&dir.path().join("library.db")).unwrap();
+        crate::library::add_root(&conn, &music).unwrap();
+        crate::library::scan(&conn, &music, false, None).unwrap();
+        let id: i64 = conn
+            .query_row("SELECT id FROM tracks", [], |row| row.get(0))
+            .unwrap();
+
+        let result = update_tags(
+            &conn,
+            &UpdateTagsParams {
+                track_ids: vec![id],
+                fields: TagFields {
+                    title: Some(Some("ALAC title".into())),
+                    artist: Some(Some("ALAC artist".into())),
+                    ..empty_fields()
+                },
+                cover: None,
+            },
+            None,
+        )
+        .unwrap();
+        assert!(result.failed.is_empty(), "{:?}", result.failed);
+        assert_eq!(result.updated, vec![id]);
+        let row = crate::library::track(&conn, id).unwrap().unwrap();
+        assert_eq!(row.title.as_deref(), Some("ALAC title"));
+        assert_eq!(row.artist.as_deref(), Some("ALAC artist"));
     }
 
     #[test]

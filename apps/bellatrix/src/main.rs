@@ -5,17 +5,17 @@ use std::rc::Rc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
+use adw::prelude::*;
 use glib::ControlFlow;
 use gtk4 as gtk;
 use gtk4::gdk;
 use libadwaita as adw;
-use adw::prelude::*;
 
 use sirius_audio_client::Client;
 use sirius_audio_protocol::library::{
-    AddRootParams, ArtParams, ArtResult, CleanupParams, CleanupResult, Cover,
-    DeleteTracksParams, DeleteTracksResult, DuplicatesResult, LibraryRootsResult, TagFields,
-    UpdateTagsParams, UpdateTagsResult,
+    AddRootParams, ArtParams, ArtResult, CleanupParams, CleanupResult, Cover, DeleteTracksParams,
+    DeleteTracksResult, DuplicatesResult, LibraryRootsResult, TagFields, UpdateTagsParams,
+    UpdateTagsResult,
 };
 use sirius_audio_protocol::methods::{ScanParams, SearchParams, SearchResult, Track};
 use sirius_audio_protocol::player::{
@@ -135,11 +135,11 @@ fn main() -> glib::ExitCode {
 }
 
 fn activate(app: &adw::Application) {
-    if let Some(window) = app
-        .windows()
-        .into_iter()
-        .find(|window| window.title().is_some_and(|title| title.as_str() == "Bellatrix"))
-    {
+    if let Some(window) = app.windows().into_iter().find(|window| {
+        window
+            .title()
+            .is_some_and(|title| title.as_str() == "Bellatrix")
+    }) {
         window.present();
         return;
     }
@@ -202,8 +202,12 @@ fn build_ui(app: &adw::Application) {
     window.set_size_request(1060, 680);
 
     let (tray_sender, tray_receiver) = std::sync::mpsc::channel();
-    let tray_ready =
-        sirius_audio_tray::spawn("sirius-audio-bellatrix", "Bellatrix", "org.siriusos.Bellatrix", tray_sender);
+    let tray_ready = sirius_audio_tray::spawn(
+        "sirius-audio-bellatrix",
+        "Bellatrix",
+        "org.siriusos.Bellatrix",
+        tray_sender,
+    );
     if tray_ready {
         let hide_window = window.clone();
         window.connect_close_request(move |_| {
@@ -584,11 +588,7 @@ fn build_ui(app: &adw::Application) {
         &duplicates_button,
         &settings_button,
     );
-    wire_events(
-        &ui,
-        &state,
-        state.borrow().client.subscribe(),
-    );
+    wire_events(&ui, &state, state.borrow().client.subscribe());
 
     refresh_playlists(&ui, &state);
     refresh_queue(&ui, &state);
@@ -603,11 +603,7 @@ fn build_ui(app: &adw::Application) {
 }
 
 fn visualizer_heights(bands: &[f32], height: f64) -> Vec<f64> {
-    let peak = bands
-        .iter()
-        .copied()
-        .fold(0.0_f32, f32::max)
-        .max(0.02) as f64;
+    let peak = bands.iter().copied().fold(0.0_f32, f32::max).max(0.02) as f64;
     bands
         .iter()
         .map(|band| {
@@ -788,9 +784,7 @@ fn track_row(track: &Track, art: Option<&std::path::Path>) -> gtk::ListBoxRow {
     title.set_xalign(0.0);
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     title.add_css_class("row-title");
-    let artist = gtk::Label::new(Some(
-        track.artist.as_deref().unwrap_or("Unknown artist"),
-    ));
+    let artist = gtk::Label::new(Some(track.artist.as_deref().unwrap_or("Unknown artist")));
     artist.set_xalign(0.0);
     artist.set_ellipsize(gtk::pango::EllipsizeMode::End);
     artist.add_css_class("row-artist");
@@ -888,7 +882,12 @@ fn render_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         ui.library_list.append(&row);
         ui.library_rows.borrow_mut().push((row, track.id));
     }
-    let order: Vec<i64> = state.borrow().visible.iter().map(|track| track.id).collect();
+    let order: Vec<i64> = state
+        .borrow()
+        .visible
+        .iter()
+        .map(|track| track.id)
+        .collect();
     state.borrow_mut().selection_order = order;
     ui.result_label.set_text(&format!(
         "{} of {} tracks",
@@ -910,8 +909,11 @@ fn update_selection_ui(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             row.remove_css_class("selected");
         }
     }
-    ui.selection_label
-        .set_text(&format!("{} selected of {} visible", selected.len(), visible));
+    ui.selection_label.set_text(&format!(
+        "{} selected of {} visible",
+        selected.len(),
+        visible
+    ));
     ui.add_selected
         .set_sensitive(target.is_some() && !selected.is_empty());
 }
@@ -1035,8 +1037,10 @@ fn refresh_playlist_page(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
                 st.playlist_entries = playlist.entries.clone();
             }
             ui.playlist_title.set_text(&playlist.name);
-            ui.playlist_count
-                .set_text(&format!("{count} track{}", if count == 1 { "" } else { "s" }));
+            ui.playlist_count.set_text(&format!(
+                "{count} track{}",
+                if count == 1 { "" } else { "s" }
+            ));
             clear_list(&ui.playlist_entries_list);
             let total = playlist.entries.len();
             for (index, entry) in playlist.entries.iter().enumerate() {
@@ -1069,24 +1073,14 @@ fn playlist_row(
     line.append(&play);
     let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
     text.set_hexpand(true);
-    let title = gtk::Label::new(Some(
-        entry.track.title.as_deref().unwrap_or("Untitled"),
-    ));
+    let title = gtk::Label::new(Some(entry.track.title.as_deref().unwrap_or("Untitled")));
     title.set_xalign(0.0);
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     title.add_css_class("row-title");
     let artist = gtk::Label::new(Some(&format!(
         "{} · {}",
-        entry
-            .track
-            .artist
-            .as_deref()
-            .unwrap_or("Unknown artist"),
-        entry
-            .track
-            .album
-            .as_deref()
-            .unwrap_or("Unknown album")
+        entry.track.artist.as_deref().unwrap_or("Unknown artist"),
+        entry.track.album.as_deref().unwrap_or("Unknown album")
     )));
     artist.set_xalign(0.0);
     artist.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -1162,8 +1156,7 @@ fn refresh_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
 
 fn refresh_player(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let client = state.borrow().client.clone();
-    let Ok(player) = client.call::<PlayerStateResult>("player.state", &PlayerStateParams {})
-    else {
+    let Ok(player) = client.call::<PlayerStateResult>("player.state", &PlayerStateParams {}) else {
         return;
     };
     apply_player_state(ui, state, player);
@@ -1221,7 +1214,8 @@ fn update_position(ui: &Rc<Ui>, position_ms: i64, duration_ms: i64) {
     ui.progress.set_range(0.0, duration as f64);
     ui.progress.set_value(position_ms as f64);
     ui.elapsed.set_text(&format_time(position_ms));
-    ui.remaining.set_text(&format_time((duration_ms - position_ms).max(0)));
+    ui.remaining
+        .set_text(&format_time((duration_ms - position_ms).max(0)));
 }
 
 fn track_art(state: &Rc<RefCell<State>>, track: &Track) -> Option<PathBuf> {
@@ -1253,12 +1247,11 @@ fn load_art(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track: Option<&Track>) {
         return;
     };
     state.borrow_mut().art_id = track.art_id.clone();
-    let texture = track_art(state, track)
-        .and_then(|path| {
-            gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(&path, 80, 80, true)
-                .ok()
-                .map(|pixbuf| gtk::gdk::Texture::for_pixbuf(&pixbuf))
-        });
+    let texture = track_art(state, track).and_then(|path| {
+        gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(&path, 80, 80, true)
+            .ok()
+            .map(|pixbuf| gtk::gdk::Texture::for_pixbuf(&pixbuf))
+    });
     ui.art.set_paintable(texture.as_ref());
 }
 
@@ -1347,44 +1340,37 @@ fn export_playlist_file(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let chooser = gtk::FileDialog::new();
     chooser.set_title("Export playlist");
     chooser.set_modal(true);
-    chooser.set_initial_name(Some(&format!(
-        "{}.m3u8",
-        name.replace('/', "-").trim()
-    )));
+    chooser.set_initial_name(Some(&format!("{}.m3u8", name.replace('/', "-").trim())));
     let u = ui.clone();
     let s = state.clone();
     let parent = ui.window.clone();
-    chooser.save(
-        Some(&parent),
-        gtk::gio::Cancellable::NONE,
-        move |result| {
-            let Ok(file) = result else {
-                return;
-            };
-            let Some(path) = file.path() else {
-                return;
-            };
-            let client = s.borrow().client.clone();
-            let result = client.call::<PlaylistExportResult>(
-                "playlist.export",
-                &PlaylistExportParams {
-                    id,
-                    path: path.to_string_lossy().to_string(),
-                    format: Some("m3u8".into()),
-                    relative: Some(true),
-                    force: Some(true),
-                    missing: Some("fail".into()),
-                },
-            );
-            match result {
-                Ok(result) => set_status(
-                    &u,
-                    &format!("Exported {} track(s) to {}", result.count, result.path),
-                ),
-                Err(error) => set_status(&u, &format!("Export failed: {error}")),
-            }
-        },
-    );
+    chooser.save(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
+        let Ok(file) = result else {
+            return;
+        };
+        let Some(path) = file.path() else {
+            return;
+        };
+        let client = s.borrow().client.clone();
+        let result = client.call::<PlaylistExportResult>(
+            "playlist.export",
+            &PlaylistExportParams {
+                id,
+                path: path.to_string_lossy().to_string(),
+                format: Some("m3u8".into()),
+                relative: Some(true),
+                force: Some(true),
+                missing: Some("fail".into()),
+            },
+        );
+        match result {
+            Ok(result) => set_status(
+                &u,
+                &format!("Exported {} track(s) to {}", result.count, result.path),
+            ),
+            Err(error) => set_status(&u, &format!("Export failed: {error}")),
+        }
+    });
 }
 
 fn remove_missing_tracks(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
@@ -1466,40 +1452,36 @@ fn add_folder(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, parent: &adw::Application
     let u = ui.clone();
     let s = state.clone();
     let parent = parent.clone();
-    dialog.select_multiple_folders(
-        Some(&parent),
-        gtk::gio::Cancellable::NONE,
-        move |result| {
-            let Ok(model) = result else {
-                return;
+    dialog.select_multiple_folders(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
+        let Ok(model) = result else {
+            return;
+        };
+        let client = s.borrow().client.clone();
+        let mut folders = 0;
+        for index in 0..model.n_items() {
+            let Some(file) = model
+                .item(index)
+                .and_then(|item| item.downcast::<gtk::gio::File>().ok())
+            else {
+                continue;
             };
-            let client = s.borrow().client.clone();
-            let mut folders = 0;
-            for index in 0..model.n_items() {
-                let Some(file) = model
-                    .item(index)
-                    .and_then(|item| item.downcast::<gtk::gio::File>().ok())
-                else {
-                    continue;
-                };
-                let Some(path) = file.path() else {
-                    continue;
-                };
-                let path = path.to_string_lossy().to_string();
-                let _: Result<serde_json::Value, _> =
-                    client.call("library.add_root", &AddRootParams { path: path.clone() });
-                let _: Result<serde_json::Value, _> = client.call(
-                    "library.scan",
-                    &ScanParams {
-                        path: Some(path),
-                        full: None,
-                    },
-                );
-                folders += 1;
-            }
-            set_status(&u, &format!("Scanning {folders} folder(s)"));
-        },
-    );
+            let Some(path) = file.path() else {
+                continue;
+            };
+            let path = path.to_string_lossy().to_string();
+            let _: Result<serde_json::Value, _> =
+                client.call("library.add_root", &AddRootParams { path: path.clone() });
+            let _: Result<serde_json::Value, _> = client.call(
+                "library.scan",
+                &ScanParams {
+                    path: Some(path),
+                    full: None,
+                },
+            );
+            folders += 1;
+        }
+        set_status(&u, &format!("Scanning {folders} folder(s)"));
+    });
 }
 
 fn rescan_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
@@ -1631,7 +1613,9 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             }
         });
     }
-    let device_note = gtk::Label::new(Some("The selected output device is persisted by the daemon."));
+    let device_note = gtk::Label::new(Some(
+        "The selected output device is persisted by the daemon.",
+    ));
     device_note.set_xalign(0.0);
     device_note.set_wrap(true);
     device_note.add_css_class("dim");
@@ -1646,13 +1630,12 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         .call::<PlayerCrossfadeResult>("player.crossfade", &PlayerCrossfadeParams {})
         .map(|result| result.crossfade_ms)
         .unwrap_or(0);
-    let crossfade_scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 12_000.0, 100.0);
+    let crossfade_scale =
+        gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 12_000.0, 100.0);
     crossfade_scale.set_draw_value(false);
     crossfade_scale.set_hexpand(true);
     crossfade_scale.set_value(crossfade as f64);
-    let crossfade_label = gtk::Label::new(Some(&format!(
-        "{crossfade} ms · 0 ms is gapless"
-    )));
+    let crossfade_label = gtk::Label::new(Some(&format!("{crossfade} ms · 0 ms is gapless")));
     crossfade_label.set_xalign(0.0);
     crossfade_label.add_css_class("dim");
     {
@@ -1733,7 +1716,14 @@ fn open_tag_editor(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let (year, mixed_year) = mixed_number(&tracks, |track| track.year);
     let (genre, mixed_genre) = mixed_text(&tracks, |track| track.genre.clone());
     let values = [
-        title, artist, album, album_artist, track_no, disc_no, year, genre,
+        title,
+        artist,
+        album,
+        album_artist,
+        track_no,
+        disc_no,
+        year,
+        genre,
     ];
     let mixed = [
         mixed_title,
@@ -1833,25 +1823,20 @@ fn open_tag_editor(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             let c = c.clone();
             let status = status.clone();
             let parent = parent.clone();
-            chooser.open(
-                Some(&parent),
-                gtk::gio::Cancellable::NONE,
-                move |result| {
-                    let Ok(file) = result else {
-                        return;
-                    };
-                    if let Some(path) = file.path() {
-                        *c.borrow_mut() =
-                            CoverEdit::Set(path.to_string_lossy().to_string());
-                        status.set_text(
-                            path.file_name()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .as_ref(),
-                        );
-                    }
-                },
-            );
+            chooser.open(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
+                let Ok(file) = result else {
+                    return;
+                };
+                if let Some(path) = file.path() {
+                    *c.borrow_mut() = CoverEdit::Set(path.to_string_lossy().to_string());
+                    status.set_text(
+                        path.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .as_ref(),
+                    );
+                }
+            });
         });
     }
     {
@@ -1989,7 +1974,10 @@ fn open_tag_editor(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
                     .failed
                     .first()
                     .map(|failure| {
-                        format!("#{} {}: {}", failure.track_id, failure.code, failure.message)
+                        format!(
+                            "#{} {}: {}",
+                            failure.track_id, failure.code, failure.message
+                        )
                     })
                     .unwrap_or_default();
                 error.set_text(&format!(
@@ -2237,10 +2225,7 @@ fn rename_playlist_dialog(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         }
         let client = s.borrow().client.clone();
         if client
-            .call::<PlaylistCreateResult>(
-                "playlist.rename",
-                &PlaylistRenameParams { id, name },
-            )
+            .call::<PlaylistCreateResult>("playlist.rename", &PlaylistRenameParams { id, name })
             .is_ok()
         {
             d.close();
@@ -2291,10 +2276,7 @@ fn delete_playlist_dialog(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     delete.connect_clicked(move |_| {
         let client = s.borrow().client.clone();
         if client
-            .call::<serde_json::Value>(
-                "playlist.delete",
-                &PlaylistDeleteParams { id },
-            )
+            .call::<serde_json::Value>("playlist.delete", &PlaylistDeleteParams { id })
             .is_ok()
         {
             s.borrow_mut().selected_playlist = None;
@@ -2375,11 +2357,8 @@ fn format_time(ms: i64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-fn mixed_text(
-    tracks: &[Track],
-    get: impl Fn(&Track) -> Option<String>,
-) -> (String, bool) {
-    let values: HashSet<Option<String>> = tracks.iter().map(|track| get(track)).collect();
+fn mixed_text(tracks: &[Track], get: impl Fn(&Track) -> Option<String>) -> (String, bool) {
+    let values: HashSet<Option<String>> = tracks.iter().map(get).collect();
     if values.len() <= 1 {
         (
             values.into_iter().next().flatten().unwrap_or_default(),
@@ -2391,7 +2370,7 @@ fn mixed_text(
 }
 
 fn mixed_number(tracks: &[Track], get: impl Fn(&Track) -> Option<i64>) -> (String, bool) {
-    let values: HashSet<Option<i64>> = tracks.iter().map(|track| get(track)).collect();
+    let values: HashSet<Option<i64>> = tracks.iter().map(get).collect();
     if values.len() <= 1 {
         (
             values
@@ -2425,11 +2404,7 @@ fn wire_navigation(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             return;
         }
         let index = drop.selected() as usize;
-        let id = s
-            .borrow()
-            .playlists
-            .get(index)
-            .map(|playlist| playlist.id);
+        let id = s.borrow().playlists.get(index).map(|playlist| playlist.id);
         s.borrow_mut().selection_target = id;
         update_selection_ui(&u, &s);
     });
@@ -2620,10 +2595,7 @@ fn create_playlist(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, entry: &gtk::Entry) 
         return;
     }
     let client = state.borrow().client.clone();
-    match client.call::<PlaylistCreateResult>(
-        "playlist.create",
-        &PlaylistCreateParams { name },
-    ) {
+    match client.call::<PlaylistCreateResult>("playlist.create", &PlaylistCreateParams { name }) {
         Ok(created) => {
             entry.set_text("");
             state.borrow_mut().selection_target = Some(created.id);
@@ -2644,6 +2616,7 @@ fn wire_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, clear_queue: &gtk::Button
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn wire_sidebar(
     ui: &Rc<Ui>,
     state: &Rc<RefCell<State>>,
@@ -2729,10 +2702,8 @@ fn wire_player(
         }
         s.borrow_mut().shuffle = enabled;
         let client = s.borrow().client.clone();
-        let _: Result<serde_json::Value, _> = client.call(
-            "queue.set_shuffle",
-            &QueueSetShuffleParams { enabled },
-        );
+        let _: Result<serde_json::Value, _> =
+            client.call("queue.set_shuffle", &QueueSetShuffleParams { enabled });
     });
     let u = ui.clone();
     let s = state.clone();

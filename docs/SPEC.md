@@ -54,7 +54,8 @@ the existing Sirius OS names Vega, Lyra, Altair or Deneb.
 ### Library
 
 - Add one or more library roots.
-- Scan recursively for supported files: FLAC, MP3, OGG/Opus, WAV, M4A/AAC.
+- Scan recursively for supported files: FLAC, MP3, OGG/Opus, WAV, M4A/MP4
+  (AAC or ALAC), AAC and ALAC.
 - Read title, artist, album, album artist, track/disc number, duration, year,
   genre and embedded art.
 - Store an absolute canonical path, size and mtime; detect missing files.
@@ -81,7 +82,7 @@ front cover: keep, replace, remove
 Scope and rules:
 
 - Supported write formats: FLAC, MP3 (ID3v2.4), OGG/Opus (Vorbis comments),
-  M4A/MP4. WAV remains read-only for tags in v1.
+  M4A/MP4 (AAC or ALAC) and ALAC. WAV remains read-only for tags in v1.
 - Edit up to 50 selected tracks in one request. Each track succeeds or fails
   independently; the result lists failures per track.
 - Fields omitted from a request keep their value. An explicit `null` clears a
@@ -248,8 +249,8 @@ metadata lookup, tag presets, lyrics editing, undo and audio-file backups in v1.
 The MVP is complete when all of these are true:
 
 1. A clean profile can scan a folder and find tracks and album art.
-2. Rigel can play a FLAC and an MP3, pause, seek, change volume and switch
-   output devices.
+2. Rigel can play a FLAC, an MP3 and an Apple Lossless (ALAC) file, pause,
+   seek, change volume and switch output devices.
 3. Bellatrix can search the library and queue a track; Rigel reflects the
    change without restarting.
 4. The queue survives a daemon restart and resumes at the saved position.
