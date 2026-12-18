@@ -198,6 +198,24 @@ pub fn save_builtin(spec: &str) -> bool {
     .is_ok()
 }
 
+pub fn save_custom_file(path: &std::path::Path) -> bool {
+    let Some(palette) = load_file(path) else {
+        return false;
+    };
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    let target = config_path();
+    if let Some(parent) = target.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if std::fs::write(&target, bytes).is_err() {
+        return false;
+    }
+    *cell().write().unwrap() = Box::leak(Box::new(palette));
+    true
+}
+
 fn select(spec: &str) -> Option<Palette> {
     let spec = spec.trim();
     if spec.eq_ignore_ascii_case("ant") || spec.eq_ignore_ascii_case("dark") {

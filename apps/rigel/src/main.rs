@@ -740,6 +740,13 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
             let manager = adw::StyleManager::default();
             if spec == "light" {
                 manager.set_color_scheme(adw::ColorScheme::ForceLight);
+            } else if spec == "custom" {
+                let scheme = if sirius_audio_theme::current().is_light() {
+                    adw::ColorScheme::ForceLight
+                } else {
+                    adw::ColorScheme::ForceDark
+                };
+                manager.set_color_scheme(scheme);
             } else if spec == "dark" || spec == "ant" || spec == "sweet" {
                 manager.set_color_scheme(adw::ColorScheme::ForceDark);
             }
@@ -747,6 +754,49 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
         }
     });
     content.append(&theme_drop);
+    let theme_note = gtk::Label::new(Some(
+        "Choose a JSON color-palette file. It is saved to ~/.config/sirius-audio/theme.json and shared by Rigel and Bellatrix.",
+    ));
+    theme_note.set_xalign(0.0);
+    theme_note.set_wrap(true);
+    theme_note.add_css_class("dim");
+    content.append(&theme_note);
+    let custom_theme_button = gtk::Button::with_label("Choose custom theme file…");
+    let custom_theme_parent = window.clone();
+    let custom_theme_drop = theme_drop.clone();
+    let custom_theme_status = status.clone();
+    custom_theme_button.connect_clicked(move |_| {
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title("Choose Rigel theme file");
+        dialog.set_modal(true);
+        let parent = custom_theme_parent.clone();
+        let drop = custom_theme_drop.clone();
+        let status = custom_theme_status.clone();
+        dialog.open(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
+            let Ok(file) = result else {
+                return;
+            };
+            let Some(path) = file.path() else {
+                return;
+            };
+            if sirius_audio_theme::save_custom_file(&path)
+                && sirius_audio_theme::set_theme("custom")
+            {
+                let manager = adw::StyleManager::default();
+                manager.set_color_scheme(if sirius_audio_theme::current().is_light() {
+                    adw::ColorScheme::ForceLight
+                } else {
+                    adw::ColorScheme::ForceDark
+                });
+                install_css();
+                drop.set_selected(4);
+                status.set_text(&format!("Theme loaded from {}", path.display()));
+            } else {
+                status.set_text("Could not load that theme file");
+            }
+        });
+    });
+    content.append(&custom_theme_button);
 
     let shuffle_check = gtk::CheckButton::with_label("Shuffle playback order");
     if let Ok(queue) = state
@@ -853,6 +903,26 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
             content.append(&row);
         }
     }
+    let about_title = gtk::Label::new(Some("About"));
+    about_title.set_xalign(0.0);
+    about_title.add_css_class("section-title");
+    content.append(&about_title);
+    let about_button = gtk::Button::with_label("About Rigel");
+    let about_parent = window.clone();
+    about_button.connect_clicked(move |_| {
+        let dialog = gtk::AboutDialog::builder()
+            .transient_for(&about_parent)
+            .modal(true)
+            .program_name("Rigel")
+            .version(env!("CARGO_PKG_VERSION"))
+            .comments("Sirius OS audio player")
+            .logo_icon_name("org.siriusos.Rigel")
+            .website("https://github.com/jonathonp3/sirius-os-audio")
+            .license_type(gtk::License::MitX11)
+            .build();
+        dialog.present();
+    });
+    content.append(&about_button);
     content.append(&status);
     window.set_child(Some(&content));
     window.present();

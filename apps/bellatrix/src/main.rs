@@ -1565,6 +1565,40 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     theme_note.add_css_class("dim");
     content.append(&theme_drop);
     content.append(&theme_note);
+    let custom_theme_button = gtk::Button::with_label("Choose custom theme file…");
+    let custom_parent = window.clone();
+    let custom_drop = theme_drop.clone();
+    let custom_ui = ui.clone();
+    custom_theme_button.connect_clicked(move |_| {
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title("Choose Bellatrix theme file");
+        dialog.set_modal(true);
+        let parent = custom_parent.clone();
+        let drop = custom_drop.clone();
+        let u = custom_ui.clone();
+        dialog.open(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
+            let Ok(file) = result else {
+                return;
+            };
+            let Some(path) = file.path() else {
+                return;
+            };
+            if theme::save_custom_file(&path) && theme::set_theme("custom") {
+                adw::StyleManager::default().set_color_scheme(if theme::current().is_light() {
+                    adw::ColorScheme::ForceLight
+                } else {
+                    adw::ColorScheme::ForceDark
+                });
+                install_css();
+                u.visualizer.queue_draw();
+                drop.set_selected(4);
+                set_status(&u, &format!("Theme loaded from {}", path.display()));
+            } else {
+                set_status(&u, "Could not load that theme file");
+            }
+        });
+    });
+    content.append(&custom_theme_button);
     {
         let u = ui.clone();
         theme_drop.connect_selected_notify(move |drop| {
@@ -1582,6 +1616,12 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
                 let manager = adw::StyleManager::default();
                 if spec == "light" {
                     manager.set_color_scheme(adw::ColorScheme::ForceLight);
+                } else if spec == "custom" {
+                    manager.set_color_scheme(if theme::current().is_light() {
+                        adw::ColorScheme::ForceLight
+                    } else {
+                        adw::ColorScheme::ForceDark
+                    });
                 } else if spec != "custom" {
                     manager.set_color_scheme(adw::ColorScheme::ForceDark);
                 }
@@ -1691,6 +1731,27 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         let parent = window.clone();
         reset_library.connect_clicked(move |_| reset_library_dialog(&u, &s, &parent));
     }
+
+    let about_title = gtk::Label::new(Some("ABOUT"));
+    about_title.set_xalign(0.0);
+    about_title.add_css_class("section-title");
+    content.append(&about_title);
+    let about_button = gtk::Button::with_label("About Bellatrix");
+    let about_parent = window.clone();
+    about_button.connect_clicked(move |_| {
+        let dialog = gtk::AboutDialog::builder()
+            .transient_for(&about_parent)
+            .modal(true)
+            .program_name("Bellatrix")
+            .version(env!("CARGO_PKG_VERSION"))
+            .comments("Sirius OS music library manager")
+            .logo_icon_name("org.siriusos.Bellatrix")
+            .website("https://github.com/jonathonp3/sirius-os-audio")
+            .license_type(gtk::License::MitX11)
+            .build();
+        dialog.present();
+    });
+    content.append(&about_button);
 
     let close = gtk::Button::with_label("Close");
     close.set_halign(gtk::Align::End);

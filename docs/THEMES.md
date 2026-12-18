@@ -53,6 +53,14 @@ Every key is optional; omitted keys inherit the Ant defaults. Example:
 
 Then restart Rigel and Bellatrix. No rebuild is needed.
 
+## Choose a custom theme file in Settings
+
+In either app, open **Settings** and click **Choose custom theme file…**.
+Select a JSON palette file. The file is validated, copied to
+`~/.config/sirius-audio/theme.json`, and applied immediately; both Rigel and
+Bellatrix use the same saved palette. The **Custom** entry in the theme
+dropdown selects it on later launches.
+
 You can also point to a theme file explicitly:
 
 ```bash

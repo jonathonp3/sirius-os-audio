@@ -159,9 +159,11 @@ $XDG_RUNTIME_DIR/sirius-audio.sock             daemon socket
 
 Custom theme documentation: [docs/THEMES.md](docs/THEMES.md).
 
-Themes can be selected in Bellatrix's Settings or in Rigel's Settings.
-Custom themes are loaded from `~/.config/sirius-audio/theme.json` or a path in
-`SIRIUS_AUDIO_THEME`.
+Themes can be selected in Bellatrix's Settings or in Rigel's Settings. Both
+settings windows include **Choose custom theme file…** to pick and persist a
+JSON palette. Custom themes are loaded from
+`~/.config/sirius-audio/theme.json`, a path in `SIRIUS_AUDIO_THEME`, or the
+theme file picker. Both settings windows also include an **About** button.
 
 ## Library reset and missing files
 
