@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.34" date="2026-12-18">
+      <description><p>Adds a custom theme file picker in Settings and an About Rigel dialog.</p></description>
+    </release>
     <release version="0.1.33" date="2026-12-16">
       <description><p>Remove the PhotoCraft theme from the shared theme selector.</p></description>
     </release>

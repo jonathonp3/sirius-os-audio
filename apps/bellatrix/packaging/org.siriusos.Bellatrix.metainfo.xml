@@ -18,6 +18,9 @@
     <category>Music</category>
   </categories>
   <releases>
+    <release version="0.2.4" date="2026-12-18">
+      <description><p>Adds a custom theme file picker in Settings and an About Bellatrix dialog.</p></description>
+    </release>
     <release version="0.2.3" date="2026-12-16">
       <description><p>Peak-normalize spectrum bars with a square-root curve for stronger visual movement.</p></description>
     </release>
