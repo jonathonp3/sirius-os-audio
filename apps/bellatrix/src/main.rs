@@ -39,6 +39,8 @@ use sirius_audio_theme as theme;
 mod browse;
 use browse::{filter_and_sort, range_ids, selected_visible, SearchField, SortKey};
 
+const ABOUT_ICON: &[u8] = include_bytes!("../packaging/org.siriusos.Bellatrix.png");
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
     Library,
@@ -1745,10 +1747,14 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             .program_name("Bellatrix")
             .version(env!("CARGO_PKG_VERSION"))
             .comments("Sirius OS music library manager")
-            .logo_icon_name("org.siriusos.Bellatrix")
             .website("https://github.com/jonathonp3/sirius-os-audio")
             .license_type(gtk::License::MitX11)
             .build();
+        if let Ok(logo) =
+            gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_static(ABOUT_ICON))
+        {
+            dialog.set_logo(Some(&logo));
+        }
         dialog.present();
     });
     content.append(&about_button);

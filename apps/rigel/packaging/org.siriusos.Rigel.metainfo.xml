@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.35" date="2026-12-18">
+      <description><p>Embeds the app icon in the About dialog so it shows correctly in the AppImage.</p></description>
+    </release>
     <release version="0.1.34" date="2026-12-18">
       <description><p>Adds a custom theme file picker in Settings and an About Rigel dialog.</p></description>
     </release>

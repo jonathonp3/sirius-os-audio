@@ -30,6 +30,8 @@ use sirius_audio_protocol::queue::{
 };
 use sirius_audio_protocol::{EmptyParams, Event};
 
+const ABOUT_ICON: &[u8] = include_bytes!("../packaging/org.siriusos.Rigel.png");
+
 struct State {
     client: Client,
     current: Option<Track>,
@@ -916,10 +918,13 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
             .program_name("Rigel")
             .version(env!("CARGO_PKG_VERSION"))
             .comments("Sirius OS audio player")
-            .logo_icon_name("org.siriusos.Rigel")
             .website("https://github.com/jonathonp3/sirius-os-audio")
             .license_type(gtk::License::MitX11)
             .build();
+        if let Ok(logo) = gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_static(ABOUT_ICON))
+        {
+            dialog.set_logo(Some(&logo));
+        }
         dialog.present();
     });
     content.append(&about_button);

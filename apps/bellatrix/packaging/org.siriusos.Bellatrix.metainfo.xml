@@ -18,6 +18,9 @@
     <category>Music</category>
   </categories>
   <releases>
+    <release version="0.2.5" date="2026-12-18">
+      <description><p>Embeds the app icon in the About dialog so it shows correctly in the AppImage.</p></description>
+    </release>
     <release version="0.2.4" date="2026-12-18">
       <description><p>Adds a custom theme file picker in Settings and an About Bellatrix dialog.</p></description>
     </release>
