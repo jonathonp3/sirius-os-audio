@@ -18,6 +18,9 @@
     <category>Music</category>
   </categories>
   <releases>
+    <release version="0.2.7" date="2026-12-18">
+      <description><p>Prevents duplicate tray icons by registering each app tray only once per process.</p></description>
+    </release>
     <release version="0.2.6" date="2026-12-18">
       <description><p>Builds the About window with the embedded Bellatrix icon displayed at an explicit size, avoiding GTK AboutDialog icon-theme and GDK PNG-loader dependencies inside the AppImage.</p></description>
     </release>

@@ -38,8 +38,8 @@ https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest
 You need both files if you want both apps:
 
 ```text
-Rigel-0.1.36.AppImage
-Bellatrix-0.2.6.AppImage
+Rigel-0.1.37.AppImage
+Bellatrix-0.2.7.AppImage
 ```
 
 The same download → verify → run pattern works for either app, just like
@@ -59,8 +59,8 @@ files from the latest release. Put them in `~/Applications`.
 
 ```bash
 cd ~/Applications
-sha256sum -c Rigel-0.1.36.AppImage.sha256
-sha256sum -c Bellatrix-0.2.6.AppImage.sha256
+sha256sum -c Rigel-0.1.37.AppImage.sha256
+sha256sum -c Bellatrix-0.2.7.AppImage.sha256
 ```
 
 Both commands should print `OK`.
@@ -68,15 +68,15 @@ Both commands should print `OK`.
 ### 3. Make them executable
 
 ```bash
-chmod +x ~/Applications/Rigel-0.1.36.AppImage
-chmod +x ~/Applications/Bellatrix-0.2.6.AppImage
+chmod +x ~/Applications/Rigel-0.1.37.AppImage
+chmod +x ~/Applications/Bellatrix-0.2.7.AppImage
 ```
 
 ### 4. Run
 
 ```bash
-~/Applications/Rigel-0.1.36.AppImage
-~/Applications/Bellatrix-0.2.6.AppImage
+~/Applications/Rigel-0.1.37.AppImage
+~/Applications/Bellatrix-0.2.7.AppImage
 ```
 
 You can also double-click an AppImage in Files. If your desktop asks whether to
@@ -95,9 +95,9 @@ For each app, for example Rigel:
 
 1. Open **Gearlever**.
 2. Choose **Add AppImage** / **Install**.
-3. Select `~/Applications/Rigel-0.1.36.AppImage`.
+3. Select `~/Applications/Rigel-0.1.37.AppImage`.
 4. Turn on integration when prompted.
-5. Repeat with `Bellatrix-0.2.6.AppImage`.
+5. Repeat with `Bellatrix-0.2.7.AppImage`.
 
 After integration, Rigel and Bellatrix appear in the application grid like any
 other native app. This is the same integration flow used for other AppImages
@@ -127,7 +127,7 @@ for verification.
 If an AppImage says it cannot mount, try:
 
 ```bash
-./Rigel-0.1.36.AppImage --appimage-extract-and-run
+./Rigel-0.1.37.AppImage --appimage-extract-and-run
 ```
 
 That extracts the AppImage to a temporary directory and runs it without FUSE.

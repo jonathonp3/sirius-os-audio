@@ -141,8 +141,20 @@ fn main() -> glib::ExitCode {
     let app = adw::Application::builder()
         .application_id("org.siriusos.Rigel")
         .build();
-    app.connect_activate(build_ui);
+    app.connect_activate(activate);
     app.run()
+}
+
+fn activate(app: &adw::Application) {
+    if let Some(window) = app
+        .windows()
+        .into_iter()
+        .find(|window| window.title().is_some_and(|title| title.as_str() == "Rigel"))
+    {
+        window.present();
+        return;
+    }
+    build_ui(app);
 }
 
 fn build_ui(app: &adw::Application) {

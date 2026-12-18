@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.37" date="2026-12-18">
+      <description><p>Prevents duplicate tray icons by presenting the existing window on reactivation and registering each app tray only once.</p></description>
+    </release>
     <release version="0.1.36" date="2026-12-18">
       <description><p>Builds the About window with the embedded Rigel icon displayed at an explicit size, avoiding GTK AboutDialog icon-theme and GDK PNG-loader dependencies inside the AppImage.</p></description>
     </release>

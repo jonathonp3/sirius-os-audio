@@ -18,7 +18,7 @@ SIRIUS_AUDIO_THEME=sweet cargo run -p bellatrix
 For the AppImage, set the variable in your desktop launcher or run:
 
 ```bash
-SIRIUS_AUDIO_THEME=sweet ./Rigel-0.1.36.AppImage
+SIRIUS_AUDIO_THEME=sweet ./Rigel-0.1.37.AppImage
 ```
 
 ## Create a custom theme
@@ -64,7 +64,7 @@ dropdown selects it on later launches.
 You can also point to a theme file explicitly:
 
 ```bash
-SIRIUS_AUDIO_THEME=~/my-theme.json ./Rigel-0.1.36.AppImage
+SIRIUS_AUDIO_THEME=~/my-theme.json ./Rigel-0.1.37.AppImage
 ```
 
 `SIRIUS_AUDIO_THEME` accepts `ant`, `sweet`, or a path to a JSON file. The config

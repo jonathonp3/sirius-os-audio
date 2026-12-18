@@ -1,6 +1,8 @@
 //! Shared StatusNotifierItem tray for Rigel and Bellatrix.
 
+use std::collections::HashSet;
 use std::sync::mpsc::Sender;
+use std::sync::{Mutex, OnceLock};
 
 pub use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
@@ -113,6 +115,11 @@ impl Tray for AppTray {
 }
 
 pub fn spawn(id: &str, title: &str, _icon: &str, sender: Sender<Action>) -> bool {
+    static SPAWNED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let spawned = SPAWNED.get_or_init(|| Mutex::new(HashSet::new()));
+    if spawned.lock().unwrap().contains(id) {
+        return true;
+    }
     let tray = AppTray {
         id: id.into(),
         title: title.into(),
@@ -122,6 +129,7 @@ pub fn spawn(id: &str, title: &str, _icon: &str, sender: Sender<Action>) -> bool
         Ok(handle) => {
             // Keep the service alive for the application lifetime.
             std::mem::forget(handle);
+            spawned.lock().unwrap().insert(id.to_string());
             true
         }
         Err(_) => false,
