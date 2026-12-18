@@ -18,6 +18,9 @@
     <category>Music</category>
   </categories>
   <releases>
+    <release version="0.2.6" date="2026-12-18">
+      <description><p>Builds the About window with the embedded Bellatrix icon displayed at an explicit size, avoiding GTK AboutDialog icon-theme and GDK PNG-loader dependencies inside the AppImage.</p></description>
+    </release>
     <release version="0.2.5" date="2026-12-18">
       <description><p>Embeds the app icon in the About dialog so it shows correctly in the AppImage.</p></description>
     </release>

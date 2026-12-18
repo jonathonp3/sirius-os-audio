@@ -177,10 +177,11 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "bellatrix"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "glib",
  "gtk4",
+ "image",
  "libadwaita",
  "serde_json",
  "sirius-audio-client",
@@ -1742,11 +1743,12 @@ dependencies = [
 
 [[package]]
 name = "rigel"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "async-channel",
  "glib",
  "gtk4",
+ "image",
  "libadwaita",
  "mpris-server",
  "serde_json",

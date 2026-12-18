@@ -32,6 +32,68 @@ use sirius_audio_protocol::{EmptyParams, Event};
 
 const ABOUT_ICON: &[u8] = include_bytes!("../packaging/org.siriusos.Rigel.png");
 
+fn about_logo() -> Option<gtk::gdk::MemoryTexture> {
+    let rgba = image::load_from_memory(ABOUT_ICON).ok()?.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    let bytes = gtk::glib::Bytes::from_owned(rgba.into_raw());
+    Some(gtk::gdk::MemoryTexture::new(
+        width as i32,
+        height as i32,
+        gtk::gdk::MemoryFormat::R8g8b8a8,
+        &bytes,
+        width as usize * 4,
+    ))
+}
+
+fn show_about(parent: &gtk::Window, app_name: &str, comments: &str) {
+    let window = gtk::Window::builder()
+        .title(format!("About {app_name}"))
+        .transient_for(parent)
+        .modal(true)
+        .resizable(false)
+        .default_width(380)
+        .build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    content.set_margin_top(24);
+    content.set_margin_bottom(24);
+    content.set_margin_start(24);
+    content.set_margin_end(24);
+    content.set_halign(gtk::Align::Center);
+    if let Some(logo) = about_logo() {
+        let picture = gtk::Picture::new();
+        picture.set_paintable(Some(&logo));
+        picture.set_content_fit(gtk::ContentFit::Contain);
+        picture.set_size_request(128, 128);
+        picture.set_halign(gtk::Align::Center);
+        content.append(&picture);
+    }
+    let title = gtk::Label::new(Some(app_name));
+    title.add_css_class("title-1");
+    content.append(&title);
+    let version = gtk::Label::new(Some(&format!("Version {}", env!("CARGO_PKG_VERSION"))));
+    version.add_css_class("dim-label");
+    content.append(&version);
+    let description = gtk::Label::new(Some(comments));
+    description.set_wrap(true);
+    description.set_justify(gtk::Justification::Center);
+    content.append(&description);
+    let website = gtk::LinkButton::with_label(
+        "https://github.com/jonathonp3/sirius-os-audio",
+        "Project website",
+    );
+    content.append(&website);
+    let license = gtk::Label::new(Some("MIT License"));
+    license.add_css_class("dim-label");
+    content.append(&license);
+    let close = gtk::Button::with_label("Close");
+    close.set_halign(gtk::Align::Center);
+    let close_window = window.clone();
+    close.connect_clicked(move |_| close_window.close());
+    content.append(&close);
+    window.set_child(Some(&content));
+    window.present();
+}
+
 struct State {
     client: Client,
     current: Option<Track>,
@@ -912,20 +974,7 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
     let about_button = gtk::Button::with_label("About Rigel");
     let about_parent = window.clone();
     about_button.connect_clicked(move |_| {
-        let dialog = gtk::AboutDialog::builder()
-            .transient_for(&about_parent)
-            .modal(true)
-            .program_name("Rigel")
-            .version(env!("CARGO_PKG_VERSION"))
-            .comments("Sirius OS audio player")
-            .website("https://github.com/jonathonp3/sirius-os-audio")
-            .license_type(gtk::License::MitX11)
-            .build();
-        if let Ok(logo) = gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_static(ABOUT_ICON))
-        {
-            dialog.set_logo(Some(&logo));
-        }
-        dialog.present();
+        show_about(&about_parent, "Rigel", "Sirius OS audio player");
     });
     content.append(&about_button);
     content.append(&status);
