@@ -41,6 +41,8 @@ use browse::{filter_and_sort, range_ids, selected_visible, SearchField, SortKey}
 
 const ABOUT_ICON: &[u8] = include_bytes!("../packaging/org.siriusos.Bellatrix.png");
 
+type MenuAction = (String, bool, Box<dyn Fn()>);
+
 thread_local! {
     static CSS_PROVIDER: RefCell<Option<gtk::CssProvider>> =
         const { RefCell::new(None) };
@@ -756,6 +758,15 @@ fn install_css() {
     .time { font-size: 11px; color: #8b99a0; font-feature-settings: "tnum"; }
     .transport { background: transparent; border: none; box-shadow: none; min-width: 38px; min-height: 38px; }
     .play-button { min-width: 46px; min-height: 46px; border-radius: 23px; background-color: #76a7a7; color: #0f1e20; }
+    popover.sirius-menu { background: transparent; }
+    popover.sirius-menu > contents { background-color: #222e32; color: #c3c7d1; border: 1px solid #344248; border-radius: 10px; box-shadow: 0 6px 20px alpha(#000000, 0.35); padding: 6px; }
+    .context-menu { background-color: #222e32; color: #c3c7d1; border-radius: 8px; padding: 0; }
+    .context-menu button { color: #c3c7d1; padding: 7px 10px; border-radius: 6px; }
+    .context-menu button:hover { background-color: alpha(#76a7a7, 0.18); }
+    .context-menu button:disabled { color: #6f7d84; }
+    .context-menu separator { background-color: #344248; margin: 5px 4px; }
+    .picker-button { color: #c3c7d1; padding: 10px 12px; border-radius: 8px; }
+    .picker-button:hover { background-color: alpha(#76a7a7, 0.18); }
     "#;
     let css = css
         .replace("#1e282c", &palette.bg)
@@ -1294,26 +1305,31 @@ fn playlist_row(
     title.set_xalign(0.0);
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     title.add_css_class("row-title");
-    let artist = gtk::Label::new(Some(&format!(
-        "{} · {}",
-        entry
-            .track
-            .artist
-            .as_deref()
-            .unwrap_or("Unknown artist"),
-        entry
-            .track
-            .album
-            .as_deref()
-            .unwrap_or("Unknown album")
-    )));
+    let artist = gtk::Label::new(Some(
+        entry.track.artist.as_deref().unwrap_or("Unknown artist"),
+    ));
     artist.set_xalign(0.0);
     artist.set_ellipsize(gtk::pango::EllipsizeMode::End);
     artist.add_css_class("row-artist");
     text.append(&title);
     text.append(&artist);
     line.append(&text);
-    line.append(&meta_label(&format_time(entry.track.duration_ms), 6));
+    line.append(&meta_label(
+        entry.track.album.as_deref().unwrap_or("Unknown album"),
+        20,
+    ));
+    line.append(&meta_label(
+        &entry
+            .track
+            .year
+            .map(|year| year.to_string())
+            .unwrap_or_else(|| "—".into()),
+        6,
+    ));
+    line.append(&meta_label(entry.track.genre.as_deref().unwrap_or("—"), 13));
+    let time = meta_label(&format_time(entry.track.duration_ms), 6);
+    time.add_css_class("row-time");
+    line.append(&time);
     row.set_child(Some(&line));
     let entry_id = entry.entry_id;
     let track_id = entry.track.id;
@@ -2721,28 +2737,37 @@ fn show_context_menu(
     parent: &impl IsA<gtk::Widget>,
     x: f64,
     y: f64,
-    items: Vec<(String, bool, Box<dyn Fn()>)>,
+    groups: Vec<Vec<MenuAction>>,
 ) {
     let popover = gtk::Popover::new();
     popover.set_parent(parent);
     popover.set_has_arrow(false);
+    popover.add_css_class("sirius-menu");
     let rect = gdk::Rectangle::new(x.round() as i32, y.round() as i32, 1, 1);
     popover.set_pointing_to(Some(&rect));
     let menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    menu.set_margin_top(6);
-    menu.set_margin_bottom(6);
-    menu.set_margin_start(6);
-    menu.set_margin_end(6);
-    for (label, enabled, action) in items {
-        let button = gtk::Button::with_label(&label);
-        button.add_css_class("flat");
-        button.set_sensitive(enabled);
-        let close = popover.clone();
-        button.connect_clicked(move |_| {
-            close.popdown();
-            action();
-        });
-        menu.append(&button);
+    menu.add_css_class("context-menu");
+    menu.set_size_request(220, -1);
+    for (index, group) in groups.into_iter().enumerate() {
+        if index > 0 {
+            menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        }
+        for (label, enabled, action) in group {
+            let button = gtk::Button::new();
+            let label = gtk::Label::new(Some(&label));
+            label.set_xalign(0.0);
+            label.set_hexpand(true);
+            button.set_child(Some(&label));
+            button.set_halign(gtk::Align::Fill);
+            button.add_css_class("flat");
+            button.set_sensitive(enabled);
+            let close = popover.clone();
+            button.connect_clicked(move |_| {
+                close.popdown();
+                action();
+            });
+            menu.append(&button);
+        }
     }
     popover.set_child(Some(&menu));
     popover.popup();
@@ -2900,6 +2925,176 @@ fn remove_playlist_entries(
     }
 }
 
+fn add_tracks_to_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_ids: Vec<i64>) {
+    if track_ids.is_empty() {
+        return;
+    }
+    let client = state.borrow().client.clone();
+    let result = client.call::<serde_json::Value>(
+        "queue.add",
+        &QueueAddParams {
+            track_ids,
+            position: None,
+        },
+    );
+    if result.is_ok() {
+        refresh_queue(ui, state);
+        set_status(ui, "Added track(s) to the queue");
+    } else {
+        set_status(ui, "Could not add tracks to the queue");
+    }
+}
+
+fn add_tracks_to_playlist(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    track_ids: Vec<i64>,
+    playlist_id: i64,
+) {
+    if track_ids.is_empty() {
+        return;
+    }
+    let client = state.borrow().client.clone();
+    let count = track_ids.len();
+    let result = client.call::<serde_json::Value>(
+        "playlist.add",
+        &PlaylistAddParams {
+            id: playlist_id,
+            track_ids,
+            position: None,
+        },
+    );
+    if result.is_ok() {
+        refresh_playlists(ui, state);
+        refresh_playlist_page(ui, state);
+        set_status(ui, &format!("Added {count} track(s) to the playlist"));
+    } else {
+        set_status(ui, "Could not add tracks to the playlist");
+    }
+}
+
+fn show_add_to_playlist_picker(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    track_ids: Vec<i64>,
+) {
+    let window = gtk::Window::builder()
+        .title("Add to Playlist")
+        .transient_for(&ui.window)
+        .modal(true)
+        .default_width(360)
+        .default_height(420)
+        .build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    content.set_margin_top(16);
+    content.set_margin_bottom(16);
+    content.set_margin_start(16);
+    content.set_margin_end(16);
+    let heading = gtk::Label::new(Some("Add to Playlist"));
+    heading.set_xalign(0.0);
+    heading.add_css_class("page-title");
+    content.append(&heading);
+    let subtitle = gtk::Label::new(Some(&format!(
+        "Choose a playlist for {} selected track(s)",
+        track_ids.len()
+    )));
+    subtitle.set_xalign(0.0);
+    subtitle.add_css_class("dim");
+    content.append(&subtitle);
+    let playlists = state.borrow().playlists.clone();
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    if playlists.is_empty() {
+        let empty = gtk::Label::new(Some("No playlists yet. Create one first."));
+        empty.set_xalign(0.0);
+        empty.add_css_class("dim");
+        list.append(&empty);
+    }
+    for playlist in playlists {
+        let button = gtk::Button::with_label(&format!("{} ({})", playlist.name, playlist.count));
+        button.set_halign(gtk::Align::Fill);
+        button.add_css_class("flat");
+        button.add_css_class("picker-button");
+        let u = ui.clone();
+        let s = state.clone();
+        let ids = track_ids.clone();
+        let w = window.clone();
+        button.connect_clicked(move |_| {
+            add_tracks_to_playlist(&u, &s, ids.clone(), playlist.id);
+            w.close();
+        });
+        list.append(&button);
+    }
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_vexpand(true);
+    scroll.set_child(Some(&list));
+    content.append(&scroll);
+    window.set_child(Some(&content));
+    window.present();
+}
+
+fn browse_library(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    field: SearchField,
+    value: &str,
+) {
+    let value = value.trim();
+    if value.is_empty() {
+        set_status(ui, "Nothing to browse for this track");
+        return;
+    }
+    {
+        let mut st = state.borrow_mut();
+        st.search_field = field;
+        st.search = value.to_string();
+        recompute_visible(&mut st);
+    }
+    let index = match field {
+        SearchField::All => 0,
+        SearchField::Album => 1,
+        SearchField::Year => 2,
+        SearchField::Genre => 3,
+        SearchField::Title => 4,
+        SearchField::Artist => 5,
+    };
+    ui.field_drop.set_selected(index);
+    ui.search_entry.set_text(value);
+    choose_view(ui, state, View::Library);
+    render_library(ui, state);
+    set_status(ui, &format!("Browsing {value}"));
+}
+
+fn browse_menu_actions(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    track: Option<&Track>,
+) -> Vec<MenuAction> {
+    let genre = track.and_then(|track| track.genre.clone());
+    let artist = track.and_then(|track| track.artist.clone());
+    let album = track.and_then(|track| track.album.clone());
+    [
+        ("Browse this Genre", SearchField::Genre, genre),
+        ("Browse the Artist", SearchField::Artist, artist),
+        ("Browse this Album", SearchField::Album, album),
+    ]
+    .into_iter()
+    .map(|(label, field, value)| {
+        let enabled = value
+            .as_deref()
+            .is_some_and(|value| !value.trim().is_empty());
+        let value = value.unwrap_or_default();
+        let u = ui.clone();
+        let s = state.clone();
+        (
+            label.to_string(),
+            enabled,
+            Box::new(move || browse_library(&u, &s, field, &value)) as Box<dyn Fn()>,
+        )
+    })
+    .collect()
+}
+
 fn show_library_context_menu(
     ui: &Rc<Ui>,
     state: &Rc<RefCell<State>>,
@@ -2912,12 +3107,43 @@ fn show_library_context_menu(
     if ids.is_empty() {
         return;
     }
-    let mut items: Vec<(String, bool, Box<dyn Fn()>)> = Vec::new();
+    let browse_track = state
+        .borrow()
+        .library
+        .iter()
+        .find(|track| track.id == track_id)
+        .cloned();
+    let can_add_playlist = !state.borrow().playlists.is_empty();
+    let mut groups: Vec<Vec<MenuAction>> = Vec::new();
+    let mut playback: Vec<MenuAction> = Vec::new();
     {
         let u = ui.clone();
         let s = state.clone();
         let ids = ids.clone();
-        items.push((
+        playback.push((
+            "Add to Queue".into(),
+            true,
+            Box::new(move || add_tracks_to_queue(&u, &s, ids.clone())),
+        ));
+    }
+    {
+        let u = ui.clone();
+        let s = state.clone();
+        let ids = ids.clone();
+        playback.push((
+            "Add to Playlist".into(),
+            can_add_playlist,
+            Box::new(move || show_add_to_playlist_picker(&u, &s, ids.clone())),
+        ));
+    }
+    groups.push(playback);
+    groups.push(browse_menu_actions(ui, state, browse_track.as_ref()));
+    let mut clipboard: Vec<MenuAction> = Vec::new();
+    {
+        let u = ui.clone();
+        let s = state.clone();
+        let ids = ids.clone();
+        clipboard.push((
             "Cut".into(),
             true,
             Box::new(move || copy_track_selection(&u, &s, ids.clone(), true, None, Vec::new())),
@@ -2927,17 +3153,19 @@ fn show_library_context_menu(
         let u = ui.clone();
         let s = state.clone();
         let ids = ids.clone();
-        items.push((
+        clipboard.push((
             "Copy".into(),
             true,
             Box::new(move || copy_track_selection(&u, &s, ids.clone(), false, None, Vec::new())),
         ));
     }
+    groups.push(clipboard);
+    let mut manage: Vec<MenuAction> = Vec::new();
     {
         let u = ui.clone();
         let s = state.clone();
         let ids = ids.clone();
-        items.push((
+        manage.push((
             "Remove from library".into(),
             true,
             Box::new(move || remove_library_tracks(&u, &s, ids.clone())),
@@ -2946,13 +3174,14 @@ fn show_library_context_menu(
     {
         let u = ui.clone();
         let s = state.clone();
-        items.push((
+        manage.push((
             "Properties".into(),
             true,
             Box::new(move || open_tag_editor_for_ids(&u, &s, ids.clone())),
         ));
     }
-    show_context_menu(row, x, y, items);
+    groups.push(manage);
+    show_context_menu(row, x, y, groups);
 }
 
 fn selected_playlist_entries(
@@ -2994,14 +3223,45 @@ fn show_playlist_context_menu(
     }
     let track_ids: Vec<i64> = entries.iter().map(|entry| entry.track.id).collect();
     let entry_ids: Vec<i64> = entries.iter().map(|entry| entry.entry_id).collect();
+    let browse_track = state
+        .borrow()
+        .playlist_entries
+        .iter()
+        .find(|entry| entry.entry_id == entry_id)
+        .map(|entry| entry.track.clone());
     let can_paste = state.borrow().clipboard.is_some();
-    let mut items: Vec<(String, bool, Box<dyn Fn()>)> = Vec::new();
+    let can_add_playlist = !state.borrow().playlists.is_empty();
+    let mut groups: Vec<Vec<MenuAction>> = Vec::new();
+    let mut playback: Vec<MenuAction> = Vec::new();
+    {
+        let u = ui.clone();
+        let s = state.clone();
+        let ids = track_ids.clone();
+        playback.push((
+            "Add to Queue".into(),
+            true,
+            Box::new(move || add_tracks_to_queue(&u, &s, ids.clone())),
+        ));
+    }
+    {
+        let u = ui.clone();
+        let s = state.clone();
+        let ids = track_ids.clone();
+        playback.push((
+            "Add to Playlist".into(),
+            can_add_playlist,
+            Box::new(move || show_add_to_playlist_picker(&u, &s, ids.clone())),
+        ));
+    }
+    groups.push(playback);
+    groups.push(browse_menu_actions(ui, state, browse_track.as_ref()));
+    let mut clipboard: Vec<MenuAction> = Vec::new();
     {
         let u = ui.clone();
         let s = state.clone();
         let track_ids = track_ids.clone();
         let entry_ids = entry_ids.clone();
-        items.push((
+        clipboard.push((
             "Cut".into(),
             true,
             Box::new(move || {
@@ -3021,7 +3281,7 @@ fn show_playlist_context_menu(
         let s = state.clone();
         let track_ids = track_ids.clone();
         let entry_ids = entry_ids.clone();
-        items.push((
+        clipboard.push((
             "Copy".into(),
             true,
             Box::new(move || {
@@ -3039,18 +3299,20 @@ fn show_playlist_context_menu(
     {
         let u = ui.clone();
         let s = state.clone();
-        items.push((
+        clipboard.push((
             "Paste into this playlist".into(),
             can_paste,
             Box::new(move || paste_clipboard_into_playlist(&u, &s, playlist_id)),
         ));
     }
+    groups.push(clipboard);
+    let mut manage: Vec<MenuAction> = Vec::new();
     {
         let u = ui.clone();
         let s = state.clone();
         let entry_ids = entry_ids.clone();
-        items.push((
-            "Remove from playlist".into(),
+        manage.push((
+            "Remove".into(),
             true,
             Box::new(move || remove_playlist_entries(&u, &s, playlist_id, entry_ids.clone())),
         ));
@@ -3059,13 +3321,14 @@ fn show_playlist_context_menu(
         let u = ui.clone();
         let s = state.clone();
         let track_ids = track_ids.clone();
-        items.push((
+        manage.push((
             "Properties".into(),
             true,
             Box::new(move || open_tag_editor_for_ids(&u, &s, track_ids.clone())),
         ));
     }
-    show_context_menu(row, x, y, items);
+    groups.push(manage);
+    show_context_menu(row, x, y, groups);
 }
 
 fn show_sidebar_paste_menu(
@@ -3084,11 +3347,11 @@ fn show_sidebar_paste_menu(
         row,
         x,
         y,
-        vec![(
+        vec![vec![(
             format!("Paste into {playlist_name}"),
             can_paste,
             Box::new(move || paste_clipboard_into_playlist(&u, &s, playlist_id)),
-        )],
+        )]],
     );
 }
 

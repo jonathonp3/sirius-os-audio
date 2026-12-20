@@ -19,8 +19,8 @@ daemon. Add music in one app and it is available in the other immediately.
 - Multiple library roots
 - Library search across title, artist, album, year, genre and path
 - Album/year/genre field search, album sorting, and visible-result-only multi-selection
-- Playlists: create, rename, add, remove, reorder, export M3U8
-- Right-click track menus: cut, copy, paste into playlists, remove, and Properties
+- Playlists: create, rename, add, remove, reorder, export M3U8, with Album, Year, and Genre columns
+- Grouped, theme-aware right-click track menus: Add to Queue, Add to Playlist, browse Genre/Artist/Album, cut, copy, paste, remove, and Properties
 - Per-track checkboxes and matching multi-selection in the library and playlists
 - Drag playlist entries to reorder them
 - Tag editing for common text fields and front cover
