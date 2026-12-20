@@ -121,6 +121,14 @@ enum CoverEdit {
     Set(String),
 }
 
+#[derive(Clone)]
+struct TrackClipboard {
+    track_ids: Vec<i64>,
+    cut: bool,
+    source_playlist: Option<i64>,
+    source_entry_ids: Vec<i64>,
+}
+
 struct State {
     client: Client,
     library: Vec<Track>,
@@ -152,6 +160,7 @@ struct State {
     art_cache: HashMap<String, Option<PathBuf>>,
     device: String,
     shuffle: bool,
+    clipboard: Option<TrackClipboard>,
 }
 
 struct Ui {
@@ -257,6 +266,7 @@ fn build_ui(app: &adw::Application) {
         art_cache: HashMap::new(),
         device: String::new(),
         shuffle: false,
+        clipboard: None,
     };
     recompute_visible(&mut initial);
     let state = Rc::new(RefCell::new(initial));
@@ -969,6 +979,15 @@ fn render_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             }
         });
         row.add_controller(click);
+        let secondary = gtk::GestureClick::new();
+        secondary.set_button(gdk::BUTTON_SECONDARY);
+        let s = state.clone();
+        let u = ui.clone();
+        let row_anchor = row.clone();
+        secondary.connect_pressed(move |_, _, x, y| {
+            show_library_context_menu(&u, &s, &row_anchor, x, y, track_id);
+        });
+        row.add_controller(secondary);
         ui.library_list.append(&row);
         ui.library_rows.borrow_mut().push((row, track.id));
     }
@@ -1044,6 +1063,17 @@ fn refresh_sidebar_playlists(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             choose_view(&u, &s, View::Playlist);
         });
         row.add_controller(click);
+        let secondary = gtk::GestureClick::new();
+        secondary.set_button(gdk::BUTTON_SECONDARY);
+        let s = state.clone();
+        let u = ui.clone();
+        let row_anchor = row.clone();
+        let id = playlist.id;
+        let name = playlist.name.clone();
+        secondary.connect_pressed(move |_, _, x, y| {
+            show_sidebar_paste_menu(&u, &s, &row_anchor, x, y, id, &name);
+        });
+        row.add_controller(secondary);
         ui.sidebar_playlists.append(&row);
     }
 }
@@ -1216,6 +1246,27 @@ fn playlist_row(
     });
     line.append(&remove);
     row.set_child(Some(&line));
+    let secondary = gtk::GestureClick::new();
+    secondary.set_button(gdk::BUTTON_SECONDARY);
+    let s = state.clone();
+    let u = ui.clone();
+    let row_anchor = row.clone();
+    let playlist_id = state.borrow().selected_playlist.unwrap_or(0);
+    let entry_id = entry.entry_id;
+    let track_id = entry.track.id;
+    secondary.connect_pressed(move |_, _, x, y| {
+        show_playlist_context_menu(
+            &u,
+            &s,
+            &row_anchor,
+            x,
+            y,
+            playlist_id,
+            entry_id,
+            track_id,
+        );
+    });
+    row.add_controller(secondary);
     row
 }
 
@@ -1846,6 +1897,13 @@ fn open_tag_editor(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     };
     if ids.is_empty() {
         set_status(ui, "Select tracks before editing tags");
+        return;
+    }
+    open_tag_editor_for_ids(ui, state, ids);
+}
+
+fn open_tag_editor_for_ids(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, ids: Vec<i64>) {
+    if ids.is_empty() {
         return;
     }
     let id_set: HashSet<i64> = ids.iter().copied().collect();
@@ -2479,6 +2537,346 @@ fn add_selected_to_playlist(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, playlist_id
     } else {
         set_status(ui, "Could not add selected tracks");
     }
+}
+
+fn show_context_menu(
+    parent: &impl IsA<gtk::Widget>,
+    x: f64,
+    y: f64,
+    items: Vec<(String, bool, Box<dyn Fn()>)>,
+) {
+    let popover = gtk::Popover::new();
+    popover.set_parent(parent);
+    popover.set_has_arrow(false);
+    let rect = gdk::Rectangle::new(x.round() as i32, y.round() as i32, 1, 1);
+    popover.set_pointing_to(Some(&rect));
+    let menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    menu.set_margin_top(6);
+    menu.set_margin_bottom(6);
+    menu.set_margin_start(6);
+    menu.set_margin_end(6);
+    for (label, enabled, action) in items {
+        let button = gtk::Button::with_label(&label);
+        button.add_css_class("flat");
+        button.set_sensitive(enabled);
+        let close = popover.clone();
+        button.connect_clicked(move |_| {
+            close.popdown();
+            action();
+        });
+        menu.append(&button);
+    }
+    popover.set_child(Some(&menu));
+    popover.popup();
+}
+
+fn library_context_ids(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    track_id: i64,
+) -> Vec<i64> {
+    let already_selected = state.borrow().selected.contains(&track_id);
+    if !already_selected {
+        {
+            let mut st = state.borrow_mut();
+            st.selected.clear();
+            st.selected.insert(track_id);
+            st.selection_anchor = Some(track_id);
+            st.selection_focus = Some(track_id);
+        }
+        update_selection_ui(ui, state);
+    }
+    let st = state.borrow();
+    selected_visible(&st.visible, &st.selected)
+}
+
+fn copy_track_selection(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    track_ids: Vec<i64>,
+    cut: bool,
+    source_playlist: Option<i64>,
+    source_entry_ids: Vec<i64>,
+) {
+    if track_ids.is_empty() {
+        return;
+    }
+    let count = track_ids.len();
+    state.borrow_mut().clipboard = Some(TrackClipboard {
+        track_ids,
+        cut,
+        source_playlist,
+        source_entry_ids,
+    });
+    set_status(
+        ui,
+        &if cut {
+            format!("Cut {count} track(s). Right-click a playlist to paste.")
+        } else {
+            format!("Copied {count} track(s). Right-click a playlist to paste.")
+        },
+    );
+}
+
+fn paste_clipboard_into_playlist(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    playlist_id: i64,
+) {
+    let Some(clipboard) = state.borrow().clipboard.clone() else {
+        set_status(ui, "Nothing to paste. Right-click a track and choose Cut or Copy.");
+        return;
+    };
+    let client = state.borrow().client.clone();
+    let count = clipboard.track_ids.len();
+    let playlist_name = state
+        .borrow()
+        .playlists
+        .iter()
+        .find(|playlist| playlist.id == playlist_id)
+        .map(|playlist| playlist.name.clone())
+        .unwrap_or_else(|| "playlist".to_string());
+    let result = client.call::<serde_json::Value>(
+        "playlist.add",
+        &PlaylistAddParams {
+            id: playlist_id,
+            track_ids: clipboard.track_ids.clone(),
+            position: None,
+        },
+    );
+    if result.is_err() {
+        set_status(ui, "Could not paste tracks into the playlist");
+        return;
+    }
+    if clipboard.cut {
+        if let Some(source_playlist) = clipboard.source_playlist {
+            if !clipboard.source_entry_ids.is_empty() {
+                let _: Result<serde_json::Value, _> = client.call(
+                    "playlist.remove",
+                    &PlaylistRemoveParams {
+                        id: source_playlist,
+                        entry_ids: clipboard.source_entry_ids.clone(),
+                    },
+                );
+            }
+        }
+        state.borrow_mut().clipboard = None;
+    }
+    refresh_playlists(ui, state);
+    refresh_playlist_page(ui, state);
+    set_status(
+        ui,
+        &format!("Pasted {count} track(s) into {playlist_name}"),
+    );
+}
+
+fn remove_library_tracks(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_ids: Vec<i64>) {
+    if track_ids.is_empty() {
+        return;
+    }
+    let client = state.borrow().client.clone();
+    match client.call::<DeleteTracksResult>(
+        "library.delete_tracks",
+        &DeleteTracksParams {
+            track_ids,
+            delete_files: false,
+        },
+    ) {
+        Ok(result) => {
+            refresh_library(ui, state);
+            refresh_playlists(ui, state);
+            refresh_queue(ui, state);
+            refresh_playlist_page(ui, state);
+            set_status(
+                ui,
+                &format!("Removed {} track(s) from the library", result.removed),
+            );
+        }
+        Err(error) => set_status(ui, &format!("Could not remove tracks: {error}")),
+    }
+}
+
+fn remove_playlist_entries(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    playlist_id: i64,
+    entry_ids: Vec<i64>,
+) {
+    if entry_ids.is_empty() {
+        return;
+    }
+    let client = state.borrow().client.clone();
+    let result = client.call::<serde_json::Value>(
+        "playlist.remove",
+        &PlaylistRemoveParams {
+            id: playlist_id,
+            entry_ids,
+        },
+    );
+    if result.is_ok() {
+        refresh_playlist_page(ui, state);
+        refresh_playlists(ui, state);
+        set_status(ui, "Removed track(s) from the playlist");
+    } else {
+        set_status(ui, "Could not remove tracks from the playlist");
+    }
+}
+
+fn show_library_context_menu(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    row: &gtk::ListBoxRow,
+    x: f64,
+    y: f64,
+    track_id: i64,
+) {
+    let ids = library_context_ids(ui, state, track_id);
+    if ids.is_empty() {
+        return;
+    }
+    let mut items: Vec<(String, bool, Box<dyn Fn()>)> = Vec::new();
+    {
+        let u = ui.clone();
+        let s = state.clone();
+        let ids = ids.clone();
+        items.push((
+            "Cut".into(),
+            true,
+            Box::new(move || copy_track_selection(&u, &s, ids.clone(), true, None, Vec::new())),
+        ));
+    }
+    {
+        let u = ui.clone();
+        let s = state.clone();
+        let ids = ids.clone();
+        items.push((
+            "Copy".into(),
+            true,
+            Box::new(move || copy_track_selection(&u, &s, ids.clone(), false, None, Vec::new())),
+        ));
+    }
+    {
+        let u = ui.clone();
+        let s = state.clone();
+        let ids = ids.clone();
+        items.push((
+            "Remove from library".into(),
+            true,
+            Box::new(move || remove_library_tracks(&u, &s, ids.clone())),
+        ));
+    }
+    {
+        let u = ui.clone();
+        let s = state.clone();
+        items.push((
+            "Properties (edit tags)…".into(),
+            true,
+            Box::new(move || open_tag_editor_for_ids(&u, &s, ids.clone())),
+        ));
+    }
+    show_context_menu(row, x, y, items);
+}
+
+fn show_playlist_context_menu(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    row: &gtk::ListBoxRow,
+    x: f64,
+    y: f64,
+    playlist_id: i64,
+    entry_id: i64,
+    track_id: i64,
+) {
+    let can_paste = state.borrow().clipboard.is_some();
+    let mut items: Vec<(String, bool, Box<dyn Fn()>)> = Vec::new();
+    {
+        let u = ui.clone();
+        let s = state.clone();
+        items.push((
+            "Cut".into(),
+            true,
+            Box::new(move || {
+                copy_track_selection(
+                    &u,
+                    &s,
+                    vec![track_id],
+                    true,
+                    Some(playlist_id),
+                    vec![entry_id],
+                )
+            }),
+        ));
+    }
+    {
+        let u = ui.clone();
+        let s = state.clone();
+        items.push((
+            "Copy".into(),
+            true,
+            Box::new(move || {
+                copy_track_selection(
+                    &u,
+                    &s,
+                    vec![track_id],
+                    false,
+                    Some(playlist_id),
+                    vec![entry_id],
+                )
+            }),
+        ));
+    }
+    {
+        let u = ui.clone();
+        let s = state.clone();
+        items.push((
+            "Paste into this playlist".into(),
+            can_paste,
+            Box::new(move || paste_clipboard_into_playlist(&u, &s, playlist_id)),
+        ));
+    }
+    {
+        let u = ui.clone();
+        let s = state.clone();
+        items.push((
+            "Remove from playlist".into(),
+            true,
+            Box::new(move || remove_playlist_entries(&u, &s, playlist_id, vec![entry_id])),
+        ));
+    }
+    {
+        let u = ui.clone();
+        let s = state.clone();
+        items.push((
+            "Properties (edit tags)…".into(),
+            true,
+            Box::new(move || open_tag_editor_for_ids(&u, &s, vec![track_id])),
+        ));
+    }
+    show_context_menu(row, x, y, items);
+}
+
+fn show_sidebar_paste_menu(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    row: &gtk::ListBoxRow,
+    x: f64,
+    y: f64,
+    playlist_id: i64,
+    playlist_name: &str,
+) {
+    let can_paste = state.borrow().clipboard.is_some();
+    let u = ui.clone();
+    let s = state.clone();
+    show_context_menu(
+        row,
+        x,
+        y,
+        vec![(
+            format!("Paste into {playlist_name}"),
+            can_paste,
+            Box::new(move || paste_clipboard_into_playlist(&u, &s, playlist_id)),
+        )],
+    );
 }
 
 fn choose_view(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, view: View) {
