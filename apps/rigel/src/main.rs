@@ -31,6 +31,7 @@ use sirius_audio_protocol::queue::{
 use sirius_audio_protocol::{EmptyParams, Event};
 
 const ABOUT_ICON: &[u8] = include_bytes!("../packaging/org.siriusos.Rigel.png");
+const WINDOW_PERCENTAGES: [u32; 7] = [50, 60, 70, 75, 80, 90, 100];
 
 fn about_logo() -> Option<gtk::gdk::MemoryTexture> {
     let rgba = image::load_from_memory(ABOUT_ICON).ok()?.to_rgba8();
@@ -875,6 +876,46 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
     });
     content.append(&custom_theme_button);
 
+    let window_title = gtk::Label::new(Some("Window size"));
+    window_title.set_xalign(0.0);
+    window_title.add_css_class("section-title");
+    content.append(&window_title);
+    let percent_names = ["50%", "60%", "70%", "75%", "80%", "90%", "100%"];
+    let percent_drop = gtk::DropDown::from_strings(&percent_names);
+    let initial_percent = load_window_percent()
+        .or_else(|| nearest_window_percent(parent.width(), parent.height()))
+        .unwrap_or(75);
+    let initial_index = WINDOW_PERCENTAGES
+        .iter()
+        .position(|percent| *percent == initial_percent)
+        .unwrap_or(3);
+    percent_drop.set_selected(initial_index as u32);
+    let percent_parent = parent.clone();
+    let percent_status = status.clone();
+    percent_drop.connect_selected_notify(move |drop| {
+        let percent = WINDOW_PERCENTAGES
+            .get(drop.selected() as usize)
+            .copied()
+            .unwrap_or(75);
+        save_window_percent(percent);
+        if let Some((width, height)) = window_size_for_percent(percent) {
+            percent_parent.set_default_size(width, height);
+            percent_status.set_text(&format!(
+                "Window size set to {width}×{height} ({percent}% of screen)"
+            ));
+        } else {
+            percent_status.set_text("Could not determine screen size");
+        }
+    });
+    content.append(&percent_drop);
+    let window_note = gtk::Label::new(Some(
+        "Sizes Rigel as a percentage of the primary monitor and remembers it for the next launch.",
+    ));
+    window_note.set_xalign(0.0);
+    window_note.set_wrap(true);
+    window_note.add_css_class("dim");
+    content.append(&window_note);
+
     let shuffle_check = gtk::CheckButton::with_label("Shuffle playback order");
     if let Ok(queue) = state
         .borrow()
@@ -1005,9 +1046,67 @@ fn window_config_path() -> PathBuf {
     PathBuf::from("rigel-window.json")
 }
 
-fn load_window_size() -> Option<(i32, i32)> {
+fn load_window_config() -> Option<serde_json::Value> {
     let content = std::fs::read_to_string(window_config_path()).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&content).ok()?;
+    serde_json::from_str(&content).ok()
+}
+
+fn save_window_config(value: &serde_json::Value) {
+    let path = window_config_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(
+        path,
+        serde_json::to_string_pretty(value).unwrap_or_default(),
+    );
+}
+
+fn load_window_percent() -> Option<u32> {
+    load_window_config()?
+        .get("size_percent")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| (30..=100).contains(value))
+}
+
+fn screen_size() -> Option<(i32, i32)> {
+    let display = gdk::Display::default()?;
+    let monitors = display.monitors();
+    let monitor = monitors.item(0)?.downcast::<gdk::Monitor>().ok()?;
+    let geometry = monitor.geometry();
+    (geometry.width() > 0 && geometry.height() > 0)
+        .then_some((geometry.width(), geometry.height()))
+}
+
+fn window_size_for_percent(percent: u32) -> Option<(i32, i32)> {
+    let (screen_width, screen_height) = screen_size()?;
+    let width = (f64::from(screen_width) * f64::from(percent) / 100.0).round() as i32;
+    let height = (f64::from(screen_height) * f64::from(percent) / 100.0).round() as i32;
+    Some((width.max(900), height.max(600)))
+}
+
+fn nearest_window_percent(width: i32, height: i32) -> Option<u32> {
+    let (screen_width, screen_height) = screen_size()?;
+    if width <= 0 || height <= 0 || screen_width <= 0 || screen_height <= 0 {
+        return None;
+    }
+    let target = ((f64::from(width) / f64::from(screen_width))
+        + (f64::from(height) / f64::from(screen_height)))
+        * 50.0;
+    WINDOW_PERCENTAGES
+        .iter()
+        .copied()
+        .min_by_key(|percent| ((f64::from(*percent) - target).abs() * 1000.0) as i64)
+}
+
+fn load_window_size() -> Option<(i32, i32)> {
+    let value = load_window_config()?;
+    if let Some(percent) = load_window_percent() {
+        if let Some(size) = window_size_for_percent(percent) {
+            return Some(size);
+        }
+    }
     let width = value.get("width").and_then(serde_json::Value::as_i64)? as i32;
     let height = value.get("height").and_then(serde_json::Value::as_i64)? as i32;
     if width >= 900 && height >= 600 {
@@ -1018,15 +1117,20 @@ fn load_window_size() -> Option<(i32, i32)> {
 }
 
 fn save_window_size(width: i32, height: i32) {
-    let path = window_config_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    let mut value = load_window_config().unwrap_or_else(|| serde_json::json!({}));
+    if let Some(object) = value.as_object_mut() {
+        object.insert("width".into(), serde_json::json!(width));
+        object.insert("height".into(), serde_json::json!(height));
     }
-    let value = serde_json::json!({ "width": width, "height": height });
-    let _ = std::fs::write(
-        path,
-        serde_json::to_string_pretty(&value).unwrap_or_default(),
-    );
+    save_window_config(&value);
+}
+
+fn save_window_percent(percent: u32) {
+    let mut value = load_window_config().unwrap_or_else(|| serde_json::json!({}));
+    if let Some(object) = value.as_object_mut() {
+        object.insert("size_percent".into(), serde_json::json!(percent));
+    }
+    save_window_config(&value);
 }
 
 fn show_error(message: &str) {

@@ -28,6 +28,7 @@ daemon. Add music in one app and it is available in the other immediately.
 - MPRIS metadata and artwork for desklets, media keys and remotes
 - System tray with Show, Hide to tray and Quit
 - Ant, Ant Light, Sweet, Mocha Blue and custom themes
+- Rigel window size as a percentage of the primary monitor
 
 ## Install the AppImage
 

@@ -700,15 +700,15 @@ fn install_css() {
     .playlist-row.selected, .track-row.selected { background-color: alpha(#76a7a7, 0.30); }
     .track-row { padding: 7px 10px; border-radius: 8px; }
     .column-header { padding: 0 10px 4px 10px; color: #6f7d84; font-size: 11px; font-weight: 700; }
-    .row-title { font-weight: 600; font-size: 13px; }
-    .row-artist { font-size: 11px; color: #8b99a0; }
-    .row-meta { font-size: 11px; color: #8b99a0; }
+    .row-title { font-weight: 600; font-size: 14px; }
+    .row-artist { font-size: 12px; color: #8b99a0; }
+    .row-meta { font-size: 12px; color: #8b99a0; }
     .row-time { font-size: 11px; color: #6f7d84; font-feature-settings: "tnum"; }
     .album-art { border-radius: 9px; background-color: #273338; }
     .row-art { border-radius: 5px; background-color: #273338; }
     .visualizer { background-color: #273338; border-radius: 8px; }
     .player-bar { background-color: #222e32; border-top: 1px solid #344248; padding: 2px 16px; }
-    .now-title { font-weight: 700; font-size: 14px; }
+    .now-title { font-weight: 700; font-size: 15px; }
     .now-subtitle { font-size: 12px; color: #aeb5bd; }
     .now-album { font-size: 11px; color: #8b99a0; }
     .time { font-size: 11px; color: #8b99a0; font-feature-settings: "tnum"; }
