@@ -290,7 +290,7 @@ fn build_ui(app: &adw::Application) {
     install_css();
     apply_theme_color_scheme();
     let art = gtk::Picture::new();
-    art.set_size_request(300, 300);
+    art.set_size_request(500, 500);
     art.set_content_fit(gtk::ContentFit::Cover);
     art.set_can_shrink(true);
     art.set_halign(gtk::Align::Center);
@@ -346,7 +346,7 @@ fn build_ui(app: &adw::Application) {
 
     let now_panel = gtk::Box::new(gtk::Orientation::Vertical, 12);
     now_panel.add_css_class("now-panel");
-    now_panel.set_width_request(360);
+    now_panel.set_width_request(500);
     now_panel.set_valign(gtk::Align::Start);
     now_panel.append(&art);
     now_panel.append(&title);

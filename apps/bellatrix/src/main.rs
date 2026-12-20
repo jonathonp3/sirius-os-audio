@@ -912,7 +912,8 @@ fn wire_checkbox_toggle(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         let show = button.is_active();
         button.set_label(if show { "Hide checkboxes" } else { "Show checkboxes" });
         s.borrow_mut().show_checkboxes = show;
-        match s.borrow().view {
+        let view = s.borrow().view;
+        match view {
             View::Library => render_library(&u, &s),
             View::Playlist => refresh_playlist_page(&u, &s),
             View::Queue => {}
