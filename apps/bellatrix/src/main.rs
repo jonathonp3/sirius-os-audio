@@ -1608,7 +1608,7 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     appearance.set_xalign(0.0);
     appearance.add_css_class("section-title");
     content.append(&appearance);
-    let theme_names = ["Ant", "Light", "Dark", "Sweet", "Custom"];
+    let theme_names = ["Ant", "Light", "Dark", "Sweet", "Mocha Blue", "Custom"];
     let theme_drop = gtk::DropDown::from_strings(&theme_names);
     let palette = theme::current();
     let selected_theme = if palette.bg.eq_ignore_ascii_case(&theme::ant().bg) {
@@ -1617,12 +1617,14 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         1
     } else if palette.bg.eq_ignore_ascii_case(&theme::sweet().bg) {
         3
-    } else {
+    } else if palette.bg.eq_ignore_ascii_case(&theme::mocha_blue().bg) {
         4
+    } else {
+        5
     };
     theme_drop.set_selected(selected_theme);
     let theme_note = gtk::Label::new(Some(
-        "Ant, Light, Dark and Sweet are built in. Custom uses ~/.config/sirius-audio/theme.json.",
+        "Ant, Light, Dark, Sweet and Mocha Blue are built in. Custom uses ~/.config/sirius-audio/theme.json.",
     ));
     theme_note.set_xalign(0.0);
     theme_note.set_wrap(true);
@@ -1655,7 +1657,7 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
                 });
                 install_css();
                 u.visualizer.queue_draw();
-                drop.set_selected(4);
+                drop.set_selected(5);
                 set_status(&u, &format!("Theme loaded from {}", path.display()));
             } else {
                 set_status(&u, "Could not load that theme file");
@@ -1671,6 +1673,7 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
                 1 => "light",
                 2 => "dark",
                 3 => "sweet",
+                4 => "mocha-blue",
                 _ => "custom",
             };
             if spec != "custom" {

@@ -1,12 +1,20 @@
 # Custom themes
 
-Sirius Audio ships three built-in themes:
+Sirius Audio ships five built-in themes:
 
 - `ant` — dark slate surfaces and sage accent
 - `ant-light` — light surfaces and red accent
 - `sweet` — navy surfaces and teal accent
+- `mocha-blue` — Mocha Blue dark surfaces and blue accent
 
 Both Rigel and Bellatrix read the theme when they start.
+
+## GTK CSS is not used
+
+Rigel and Bellatrix build their interface colors from the palette format in
+this document. They do not read GTK `gtk.css` files such as
+`mocha-blue/gtk-4.0/gtk.css`. Use the built-in `Mocha Blue` theme or select
+`themes/mocha-blue.json` with **Choose custom theme file…**.
 
 ## Use a built-in theme
 

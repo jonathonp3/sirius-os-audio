@@ -132,6 +132,13 @@ pub fn sweet() -> Palette {
     )
 }
 
+pub fn mocha_blue() -> Palette {
+    palette(
+        "#1e1e2e", "#181825", "#313244", "#45475a", "#cdd6f4", "#a6adc8", "#a6adc8", "#6c7086",
+        "#89b4fa", "#b4befe", "#11111b", "#313244", "#cba6f7", "#89b4fa", "#f38ba8",
+    )
+}
+
 static CURRENT: OnceLock<RwLock<&'static Palette>> = OnceLock::new();
 
 fn cell() -> &'static RwLock<&'static Palette> {
@@ -151,6 +158,8 @@ pub fn current_name() -> String {
             || value == "ant_light"
             || value == "light"
             || value == "sweet"
+            || value == "mocha-blue"
+            || value == "mocha_blue"
         {
             return value.replace('_', "-");
         }
@@ -178,6 +187,7 @@ pub fn save_builtin(spec: &str) -> bool {
         "ant" | "dark" => ant(),
         "ant-light" | "light" => ant_light(),
         "sweet" => sweet(),
+        "mocha-blue" | "mocha_blue" | "mocha" => mocha_blue(),
         _ => return false,
     };
     let value = serde_json::json!({
@@ -230,6 +240,12 @@ fn select(spec: &str) -> Option<Palette> {
     if spec.eq_ignore_ascii_case("sweet") {
         return Some(sweet());
     }
+    if spec.eq_ignore_ascii_case("mocha-blue")
+        || spec.eq_ignore_ascii_case("mocha_blue")
+        || spec.eq_ignore_ascii_case("mocha")
+    {
+        return Some(mocha_blue());
+    }
     if spec.eq_ignore_ascii_case("custom") {
         return load_file(&config_path());
     }
@@ -256,6 +272,19 @@ fn config_path() -> PathBuf {
         return PathBuf::from(home).join(".config/sirius-audio/theme.json");
     }
     PathBuf::from("theme.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mocha_blue_is_a_builtin_theme() {
+        let palette = select("mocha-blue").unwrap();
+        assert_eq!(palette.bg, "#1e1e2e");
+        assert_eq!(palette.panel, "#313244");
+        assert_eq!(palette.accent, "#89b4fa");
+    }
 }
 
 fn load_file(path: &std::path::Path) -> Option<Palette> {

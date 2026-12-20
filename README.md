@@ -27,7 +27,7 @@ daemon. Add music in one app and it is available in the other immediately.
 - Spectrum visualizer
 - MPRIS metadata and artwork for desklets, media keys and remotes
 - System tray with Show, Hide to tray and Quit
-- Ant, Ant Light, Sweet and custom themes
+- Ant, Ant Light, Sweet, Mocha Blue and custom themes
 
 ## Install the AppImage
 
@@ -158,6 +158,11 @@ $XDG_RUNTIME_DIR/sirius-audio.sock             daemon socket
 ```
 
 Custom theme documentation: [docs/THEMES.md](docs/THEMES.md).
+
+Rigel and Bellatrix use Sirius Audio's JSON color palette format, not GTK
+`gtk.css` files. Use the built-in **Mocha Blue** entry in Settings or select
+`themes/mocha-blue.json` with **Choose custom theme file…**. Copying a GTK
+theme CSS file into this project will not change these apps.
 
 Themes can be selected in Bellatrix's Settings or in Rigel's Settings. Both
 settings windows include **Choose custom theme file…** to pick and persist a

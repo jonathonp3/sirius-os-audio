@@ -18,6 +18,9 @@
     <category>Music</category>
   </categories>
   <releases>
+    <release version="0.2.8" date="2026-12-20">
+      <description><p>Adds Mocha Blue as a built-in theme. Sirius Audio uses its own JSON palette system rather than GTK CSS files.</p></description>
+    </release>
     <release version="0.2.7" date="2026-12-18">
       <description><p>Prevents duplicate tray icons by registering each app tray only once per process.</p></description>
     </release>

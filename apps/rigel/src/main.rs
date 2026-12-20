@@ -799,7 +799,7 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
     theme_title.set_xalign(0.0);
     theme_title.add_css_class("section-title");
     content.append(&theme_title);
-    let theme_names = ["Ant", "Light", "Dark", "Sweet", "Custom"];
+    let theme_names = ["Ant", "Light", "Dark", "Sweet", "Mocha Blue", "Custom"];
     let theme_drop = gtk::DropDown::from_strings(&theme_names);
     theme_drop.connect_selected_notify(|drop| {
         let spec = match drop.selected() {
@@ -807,6 +807,7 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
             1 => "light",
             2 => "dark",
             3 => "sweet",
+            4 => "mocha-blue",
             _ => "custom",
         };
         if spec != "custom" {
@@ -823,7 +824,7 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
                     adw::ColorScheme::ForceDark
                 };
                 manager.set_color_scheme(scheme);
-            } else if spec == "dark" || spec == "ant" || spec == "sweet" {
+            } else if spec == "dark" || spec == "ant" || spec == "sweet" || spec == "mocha-blue" {
                 manager.set_color_scheme(adw::ColorScheme::ForceDark);
             }
             install_css();
@@ -865,7 +866,7 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
                     adw::ColorScheme::ForceDark
                 });
                 install_css();
-                drop.set_selected(4);
+                drop.set_selected(5);
                 status.set_text(&format!("Theme loaded from {}", path.display()));
             } else {
                 status.set_text("Could not load that theme file");
