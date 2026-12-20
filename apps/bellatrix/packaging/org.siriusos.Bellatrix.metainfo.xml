@@ -18,6 +18,9 @@
     <category>Music</category>
   </categories>
   <releases>
+    <release version="0.2.14" date="2026-12-21">
+      <description><p>Removes per-track checkboxes while keeping click and keyboard multi-selection, and adds a persisted window-size percentage setting to Bellatrix settings.</p></description>
+    </release>
     <release version="0.2.13" date="2026-12-21">
       <description><p>Expands the grouped track context menu with Add to Queue, Add to Playlist, Browse this Genre, Browse the Artist, and Browse this Album. Styles context menus with the active palette, shortens playlist Remove, and shows Album, Year, and Genre in playlist rows.</p></description>
     </release>

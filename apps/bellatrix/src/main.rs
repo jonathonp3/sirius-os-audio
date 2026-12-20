@@ -40,6 +40,7 @@ mod browse;
 use browse::{filter_and_sort, range_ids, selected_visible, SearchField, SortKey};
 
 const ABOUT_ICON: &[u8] = include_bytes!("../packaging/org.siriusos.Bellatrix.png");
+const WINDOW_PERCENTAGES: [u32; 7] = [50, 60, 70, 75, 80, 90, 100];
 
 type MenuAction = (String, bool, Box<dyn Fn()>);
 
@@ -185,12 +186,11 @@ struct Ui {
     playlist_drop: gtk::DropDown,
     add_selected: gtk::Button,
     library_list: gtk::ListBox,
-    library_rows: RefCell<Vec<(gtk::ListBoxRow, gtk::CheckButton, i64)>>,
+    library_rows: RefCell<Vec<(gtk::ListBoxRow, i64)>>,
     playlist_title: gtk::Label,
     playlist_count: gtk::Label,
     playlist_entries_list: gtk::ListBox,
-    playlist_rows: RefCell<Vec<(gtk::ListBoxRow, gtk::CheckButton, i64)>>,
-    suppress_checks: RefCell<bool>,
+    playlist_rows: RefCell<Vec<(gtk::ListBoxRow, i64)>>,
     queue_list: gtk::ListBox,
     queue_count: gtk::Label,
     art: gtk::Picture,
@@ -285,11 +285,12 @@ fn build_ui(app: &adw::Application) {
 
     install_css();
     apply_theme_color_scheme();
+    let (window_width, window_height) = load_window_size().unwrap_or((1280, 820));
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Bellatrix")
-        .default_width(1280)
-        .default_height(820)
+        .default_width(window_width)
+        .default_height(window_height)
         .build();
     window.set_size_request(1060, 680);
 
@@ -638,7 +639,6 @@ fn build_ui(app: &adw::Application) {
         library_list,
         library_rows: RefCell::new(Vec::new()),
         playlist_rows: RefCell::new(Vec::new()),
-        suppress_checks: RefCell::new(false),
         playlist_title,
         playlist_count,
         playlist_entries_list,
@@ -796,6 +796,77 @@ fn install_css() {
     }
 }
 
+fn bellatrix_window_config_path() -> PathBuf {
+    if let Ok(config) = std::env::var("XDG_CONFIG_HOME") {
+        return PathBuf::from(config)
+            .join("sirius-audio")
+            .join("bellatrix-window.json");
+    }
+    std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".config")
+        .join("sirius-audio")
+        .join("bellatrix-window.json")
+}
+
+fn load_window_config() -> Option<serde_json::Value> {
+    std::fs::read_to_string(bellatrix_window_config_path())
+        .ok()
+        .and_then(|content| serde_json::from_str(&content).ok())
+}
+
+fn save_window_percent(percent: u32) {
+    let path = bellatrix_window_config_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let value = serde_json::json!({ "size_percent": percent });
+    let _ = std::fs::write(path, serde_json::to_string_pretty(&value).unwrap_or_default());
+}
+
+fn load_window_percent() -> Option<u32> {
+    load_window_config()?
+        .get("size_percent")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| (30..=100).contains(value))
+}
+
+fn screen_size() -> Option<(i32, i32)> {
+    let display = gdk::Display::default()?;
+    let monitors = display.monitors();
+    let monitor = monitors.item(0)?.downcast::<gdk::Monitor>().ok()?;
+    let geometry = monitor.geometry();
+    (geometry.width() > 0 && geometry.height() > 0)
+        .then_some((geometry.width(), geometry.height()))
+}
+
+fn window_size_for_percent(percent: u32) -> Option<(i32, i32)> {
+    let (screen_width, screen_height) = screen_size()?;
+    let width = (f64::from(screen_width) * f64::from(percent) / 100.0).round() as i32;
+    let height = (f64::from(screen_height) * f64::from(percent) / 100.0).round() as i32;
+    Some((width.max(1060), height.max(680)))
+}
+
+fn nearest_window_percent(width: i32, height: i32) -> Option<u32> {
+    let (screen_width, screen_height) = screen_size()?;
+    if width <= 0 || height <= 0 || screen_width <= 0 || screen_height <= 0 {
+        return None;
+    }
+    let target = ((f64::from(width) / f64::from(screen_width))
+        + (f64::from(height) / f64::from(screen_height)))
+        * 50.0;
+    WINDOW_PERCENTAGES
+        .iter()
+        .copied()
+        .min_by_key(|percent| ((f64::from(*percent) - target).abs() * 1000.0) as i64)
+}
+
+fn load_window_size() -> Option<(i32, i32)> {
+    load_window_percent().and_then(window_size_for_percent)
+}
+
 fn show_error(message: &str) {
     let window = gtk::Window::builder().title("Bellatrix").build();
     let label = gtk::Label::new(Some(message));
@@ -900,22 +971,10 @@ fn art_picture(art: Option<&std::path::Path>) -> gtk::Picture {
     picture
 }
 
-fn track_row(
-    track: &Track,
-    art: Option<&std::path::Path>,
-    selectable: bool,
-) -> (gtk::ListBoxRow, Option<gtk::CheckButton>) {
+fn track_row(track: &Track, art: Option<&std::path::Path>) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();
     row.add_css_class("track-row");
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    let checkbox = selectable.then(|| {
-        let checkbox = gtk::CheckButton::new();
-        checkbox.set_tooltip_text(Some("Select track"));
-        checkbox
-    });
-    if let Some(checkbox) = &checkbox {
-        line.append(checkbox);
-    }
     line.append(&art_picture(art));
     let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
     text.set_hexpand(true);
@@ -948,7 +1007,7 @@ fn track_row(
     time.add_css_class("row-time");
     line.append(&time);
     row.set_child(Some(&line));
-    (row, checkbox)
+    row
 }
 
 fn render_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
@@ -966,29 +1025,8 @@ fn render_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     }
     for track in tracks {
         let art = track_art(state, &track);
-        let (row, checkbox) = track_row(&track, art.as_deref(), true);
-        let checkbox = checkbox.expect("library track checkbox");
+        let row = track_row(&track, art.as_deref());
         let track_id = track.id;
-        {
-            let s = state.clone();
-            let u = ui.clone();
-            checkbox.connect_toggled(move |check| {
-                if *u.suppress_checks.borrow() {
-                    return;
-                }
-                {
-                    let mut st = s.borrow_mut();
-                    if check.is_active() {
-                        st.selected.insert(track_id);
-                    } else {
-                        st.selected.remove(&track_id);
-                    }
-                    st.selection_anchor = Some(track_id);
-                    st.selection_focus = Some(track_id);
-                }
-                update_selection_ui(&u, &s);
-            });
-        }
         let click = gtk::GestureClick::new();
         click.set_button(gdk::BUTTON_PRIMARY);
         let s = state.clone();
@@ -1051,9 +1089,7 @@ fn render_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         });
         row.add_controller(secondary);
         ui.library_list.append(&row);
-        ui.library_rows
-            .borrow_mut()
-            .push((row, checkbox, track.id));
+        ui.library_rows.borrow_mut().push((row, track.id));
     }
     let order: Vec<i64> = state.borrow().visible.iter().map(|track| track.id).collect();
     state.borrow_mut().selection_order = order;
@@ -1070,17 +1106,13 @@ fn update_selection_ui(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         let st = state.borrow();
         (st.selected.clone(), st.visible.len(), st.selection_target)
     };
-    ui.suppress_checks.replace(true);
-    for (row, checkbox, id) in ui.library_rows.borrow().iter() {
-        let is_selected = selected.contains(id);
-        if is_selected {
+    for (row, id) in ui.library_rows.borrow().iter() {
+        if selected.contains(id) {
             row.add_css_class("selected");
         } else {
             row.remove_css_class("selected");
         }
-        checkbox.set_active(is_selected);
     }
-    ui.suppress_checks.replace(false);
     ui.selection_label
         .set_text(&format!("{} selected of {} visible", selected.len(), visible));
     ui.add_selected
@@ -1089,17 +1121,13 @@ fn update_selection_ui(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
 
 fn update_playlist_selection_ui(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let selected = state.borrow().playlist_selected.clone();
-    ui.suppress_checks.replace(true);
-    for (row, checkbox, entry_id) in ui.playlist_rows.borrow().iter() {
-        let is_selected = selected.contains(entry_id);
-        if is_selected {
+    for (row, entry_id) in ui.playlist_rows.borrow().iter() {
+        if selected.contains(entry_id) {
             row.add_css_class("selected");
         } else {
             row.remove_css_class("selected");
         }
-        checkbox.set_active(is_selected);
     }
-    ui.suppress_checks.replace(false);
 }
 
 fn clear_list(list: &gtk::ListBox) {
@@ -1265,11 +1293,11 @@ fn refresh_playlist_page(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             clear_list(&ui.playlist_entries_list);
             ui.playlist_rows.borrow_mut().clear();
             for entry in &playlist.entries {
-                let (row, checkbox) = playlist_row(ui, state, entry);
+                let row = playlist_row(ui, state, entry);
                 ui.playlist_entries_list.append(&row);
                 ui.playlist_rows
                     .borrow_mut()
-                    .push((row, checkbox, entry.entry_id));
+                    .push((row, entry.entry_id));
             }
             update_playlist_selection_ui(ui, state);
         }
@@ -1281,13 +1309,10 @@ fn playlist_row(
     ui: &Rc<Ui>,
     state: &Rc<RefCell<State>>,
     entry: &PlaylistEntry,
-) -> (gtk::ListBoxRow, gtk::CheckButton) {
+) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();
     row.add_css_class("track-row");
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let checkbox = gtk::CheckButton::new();
-    checkbox.set_tooltip_text(Some("Select track"));
-    line.append(&checkbox);
     let art = track_art(state, &entry.track);
     line.append(&art_picture(art.as_deref()));
     let play = gtk::Button::from_icon_name("media-playback-start-symbolic");
@@ -1333,26 +1358,6 @@ fn playlist_row(
     row.set_child(Some(&line));
     let entry_id = entry.entry_id;
     let track_id = entry.track.id;
-    {
-        let s = state.clone();
-        let u = ui.clone();
-        checkbox.connect_toggled(move |check| {
-            if *u.suppress_checks.borrow() {
-                return;
-            }
-            {
-                let mut st = s.borrow_mut();
-                if check.is_active() {
-                    st.playlist_selected.insert(entry_id);
-                } else {
-                    st.playlist_selected.remove(&entry_id);
-                }
-                st.playlist_selection_anchor = Some(entry_id);
-                st.playlist_selection_focus = Some(entry_id);
-            }
-            update_playlist_selection_ui(&u, &s);
-        });
-    }
     let click = gtk::GestureClick::new();
     click.set_button(gdk::BUTTON_PRIMARY);
     let s = state.clone();
@@ -1416,7 +1421,7 @@ fn playlist_row(
         );
     });
     row.add_controller(secondary);
-    (row, checkbox)
+    row
 }
 
 fn refresh_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
@@ -1430,7 +1435,7 @@ fn refresh_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     clear_list(&ui.queue_list);
     for item in queue.items {
         let art = track_art(state, &item.track);
-        let (row, _) = track_row(&item.track, art.as_deref(), false);
+        let row = track_row(&item.track, art.as_deref());
         let s = state.clone();
         let u = ui.clone();
         let id = item.track.id;
@@ -1930,6 +1935,45 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         });
     });
     content.append(&custom_theme_button);
+    let window_appearance = gtk::Label::new(Some("WINDOW SIZE"));
+    window_appearance.set_xalign(0.0);
+    window_appearance.add_css_class("section-title");
+    content.append(&window_appearance);
+    let percent_names = ["50%", "60%", "70%", "75%", "80%", "90%", "100%"];
+    let percent_drop = gtk::DropDown::from_strings(&percent_names);
+    let initial_percent = load_window_percent()
+        .or_else(|| nearest_window_percent(ui.window.width(), ui.window.height()))
+        .unwrap_or(75);
+    let initial_index = WINDOW_PERCENTAGES
+        .iter()
+        .position(|percent| *percent == initial_percent)
+        .unwrap_or(3);
+    percent_drop.set_selected(initial_index as u32);
+    let percent_parent = ui.window.clone();
+    let percent_status = ui.status.clone();
+    percent_drop.connect_selected_notify(move |drop| {
+        let percent = WINDOW_PERCENTAGES
+            .get(drop.selected() as usize)
+            .copied()
+            .unwrap_or(75);
+        save_window_percent(percent);
+        if let Some((width, height)) = window_size_for_percent(percent) {
+            percent_parent.set_default_size(width, height);
+            percent_status.set_text(&format!(
+                "Window size set to {width}×{height} ({percent}% of screen)"
+            ));
+        } else {
+            percent_status.set_text("Could not determine screen size");
+        }
+    });
+    content.append(&percent_drop);
+    let window_note = gtk::Label::new(Some(
+        "Sizes Bellatrix as a percentage of the primary monitor and remembers it for the next launch.",
+    ));
+    window_note.set_xalign(0.0);
+    window_note.set_wrap(true);
+    window_note.add_css_class("dim");
+    content.append(&window_note);
     {
         let u = ui.clone();
         theme_drop.connect_selected_notify(move |drop| {
@@ -3617,21 +3661,21 @@ fn attach_selection_keyboard(
         }
         if view == View::Library {
             update_selection_ui(&u, &s);
-            if let Some((row, _, _)) = u
+            if let Some((row, _)) = u
                 .library_rows
                 .borrow()
                 .iter()
-                .find(|(_, _, id)| *id == next_id)
+                .find(|(_, id)| *id == next_id)
             {
                 row.grab_focus();
             }
         } else if view == View::Playlist {
             update_playlist_selection_ui(&u, &s);
-            if let Some((row, _, _)) = u
+            if let Some((row, _)) = u
                 .playlist_rows
                 .borrow()
                 .iter()
-                .find(|(_, _, id)| *id == next_id)
+                .find(|(_, id)| *id == next_id)
             {
                 row.grab_focus();
             }

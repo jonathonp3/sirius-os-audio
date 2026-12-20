@@ -20,8 +20,9 @@ daemon. Add music in one app and it is available in the other immediately.
 - Library search across title, artist, album, year, genre and path
 - Album/year/genre field search, album sorting, and visible-result-only multi-selection
 - Playlists: create, rename, add, remove, reorder, export M3U8, with Album, Year, and Genre columns
-- Grouped, theme-aware right-click track menus: Add to Queue, Add to Playlist, browse Genre/Artist/Album, cut, copy, paste, remove, and Properties
-- Per-track checkboxes and matching multi-selection in the library and playlists
+- Grouped, theme-aware right-click track menus in Rigel and Bellatrix: Add to Queue, Add to Playlist, browse Genre/Artist/Album, cut, copy, paste, remove, and Properties
+- Matching multi-selection in the library and playlists
+- Window-size percentage settings in Bellatrix and Rigel, based on the primary monitor
 - Drag playlist entries to reorder them
 - Tag editing for common text fields and front cover
 - Duplicate detection with optional removal from the app and disk
@@ -222,9 +223,10 @@ data.
 
 ## Known limitations
 
-- Rigel tag editing is not implemented yet.
-- Rigel can add the current track to a playlist; multi-selection add and full
-  playlist editing are still Bellatrix-only.
+- Rigel tag editing covers common text fields; front-cover editing remains
+  Bellatrix-only.
+- Rigel has no full playlist editor; playlist create, rename, delete and reorder
+  remain Bellatrix-only.
 - Bellatrix M3U8 import is not implemented.
 - Smart playlists, streaming, radio, podcasts, ripping, DSP/EQ and remote sync
   are outside the current scope.
