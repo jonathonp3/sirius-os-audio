@@ -40,7 +40,7 @@ mod browse;
 use browse::{filter_and_sort, range_ids, selected_visible, SearchField, SortKey};
 
 const ABOUT_ICON: &[u8] = include_bytes!("../packaging/org.siriusos.Bellatrix.png");
-const WINDOW_PERCENTAGES: [u32; 7] = [50, 60, 70, 75, 80, 90, 100];
+const WINDOW_PERCENTAGES: [u32; 5] = [80, 90, 100, 110, 120];
 
 type MenuAction = (String, bool, Box<dyn Fn()>);
 
@@ -155,6 +155,7 @@ struct State {
     playlist_selection_anchor: Option<i64>,
     playlist_selection_focus: Option<i64>,
     playlist_selection_order: Vec<i64>,
+    show_checkboxes: bool,
     playlist_name: String,
     playlist_entries: Vec<PlaylistEntry>,
     search: String,
@@ -175,6 +176,7 @@ struct Ui {
     stack: gtk::Stack,
     nav_library: gtk::Button,
     nav_queue: gtk::Button,
+    checkbox_toggle: gtk::ToggleButton,
     sidebar_playlists: gtk::ListBox,
     new_playlist_entry: gtk::Entry,
     search_entry: gtk::SearchEntry,
@@ -191,6 +193,7 @@ struct Ui {
     playlist_count: gtk::Label,
     playlist_entries_list: gtk::ListBox,
     playlist_rows: RefCell<Vec<(gtk::ListBoxRow, i64)>>,
+    suppress_checks: RefCell<bool>,
     queue_list: gtk::ListBox,
     queue_count: gtk::Label,
     art: gtk::Picture,
@@ -266,6 +269,7 @@ fn build_ui(app: &adw::Application) {
         playlist_selection_anchor: None,
         playlist_selection_focus: None,
         playlist_selection_order: Vec::new(),
+        show_checkboxes: false,
         playlist_name: String::new(),
         playlist_entries: Vec::new(),
         search: String::new(),
@@ -285,7 +289,9 @@ fn build_ui(app: &adw::Application) {
 
     install_css();
     apply_theme_color_scheme();
-    let (window_width, window_height) = load_window_size().unwrap_or((1280, 820));
+    let (window_width, window_height) = load_window_size()
+        .or_else(|| window_size_for_percent(100))
+        .unwrap_or((1280, 820));
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Bellatrix")
@@ -336,6 +342,8 @@ fn build_ui(app: &adw::Application) {
     nav_queue.add_css_class("nav-button");
     sidebar.append(&nav_library);
     sidebar.append(&nav_queue);
+    let checkbox_toggle = gtk::ToggleButton::with_label("Show checkboxes");
+    sidebar.append(&checkbox_toggle);
 
     let playlists_heading = gtk::Label::new(Some("Playlists"));
     playlists_heading.set_xalign(0.0);
@@ -626,6 +634,7 @@ fn build_ui(app: &adw::Application) {
         stack,
         nav_library,
         nav_queue,
+        checkbox_toggle,
         sidebar_playlists,
         new_playlist_entry,
         search_entry,
@@ -639,6 +648,7 @@ fn build_ui(app: &adw::Application) {
         library_list,
         library_rows: RefCell::new(Vec::new()),
         playlist_rows: RefCell::new(Vec::new()),
+        suppress_checks: RefCell::new(false),
         playlist_title,
         playlist_count,
         playlist_entries_list,
@@ -661,6 +671,7 @@ fn build_ui(app: &adw::Application) {
 
     wire_navigation(&ui, &state);
     wire_library(&ui, &state, &select_all, &clear_selection, &edit_tags);
+    wire_checkbox_toggle(&ui, &state);
     wire_playlists(
         &ui,
         &state,
@@ -753,8 +764,8 @@ fn install_css() {
     .visualizer { background-color: #273338; border-radius: 8px; }
     .player-bar { background-color: #222e32; border-top: 1px solid #344248; padding: 2px 16px; }
     .now-title { font-weight: 700; font-size: 15px; color: #c3c7d1; }
-    .now-subtitle { font-size: 12px; color: #aeb5bd; }
-    .now-album { font-size: 11px; color: #8b99a0; }
+    .now-subtitle { font-size: 12px; color: #8b99a0; }
+    .now-album { font-size: 11px; color: #6f7d84; }
     .time { font-size: 11px; color: #8b99a0; font-feature-settings: "tnum"; }
     .transport { background: transparent; border: none; box-shadow: none; min-width: 38px; min-height: 38px; }
     .play-button { min-width: 46px; min-height: 46px; border-radius: 23px; background-color: #76a7a7; color: #0f1e20; }
@@ -821,16 +832,31 @@ fn save_window_percent(percent: u32) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let value = serde_json::json!({ "size_percent": percent });
+    let value = serde_json::json!({ "size_percent": percent, "window_scale": 2 });
     let _ = std::fs::write(path, serde_json::to_string_pretty(&value).unwrap_or_default());
 }
 
 fn load_window_percent() -> Option<u32> {
-    load_window_config()?
+    let config = load_window_config()?;
+    let value = config
         .get("size_percent")
         .and_then(serde_json::Value::as_u64)
-        .and_then(|value| u32::try_from(value).ok())
-        .filter(|value| (30..=100).contains(value))
+        .and_then(|value| u32::try_from(value).ok())?;
+    let scaled = config
+        .get("window_scale")
+        .and_then(serde_json::Value::as_u64)
+        == Some(2);
+    if !scaled {
+        let target = f64::from(value) * 5.0 / 3.0;
+        return WINDOW_PERCENTAGES
+            .iter()
+            .copied()
+            .min_by_key(|percent| ((f64::from(*percent) - target).abs() * 1000.0) as i64);
+    }
+    WINDOW_PERCENTAGES
+        .iter()
+        .copied()
+        .min_by_key(|percent| ((f64::from(*percent) - f64::from(value)).abs() * 1000.0) as i64)
 }
 
 fn screen_size() -> Option<(i32, i32)> {
@@ -844,8 +870,8 @@ fn screen_size() -> Option<(i32, i32)> {
 
 fn window_size_for_percent(percent: u32) -> Option<(i32, i32)> {
     let (screen_width, screen_height) = screen_size()?;
-    let width = (f64::from(screen_width) * f64::from(percent) / 100.0).round() as i32;
-    let height = (f64::from(screen_height) * f64::from(percent) / 100.0).round() as i32;
+    let width = (f64::from(screen_width) * f64::from(percent) * 0.006).round() as i32;
+    let height = (f64::from(screen_height) * f64::from(percent) * 0.006).round() as i32;
     Some((width.max(1060), height.max(680)))
 }
 
@@ -854,9 +880,10 @@ fn nearest_window_percent(width: i32, height: i32) -> Option<u32> {
     if width <= 0 || height <= 0 || screen_width <= 0 || screen_height <= 0 {
         return None;
     }
-    let target = ((f64::from(width) / f64::from(screen_width))
+    let target = (((f64::from(width) / f64::from(screen_width))
         + (f64::from(height) / f64::from(screen_height)))
-        * 50.0;
+        * 50.0)
+        / 0.6;
     WINDOW_PERCENTAGES
         .iter()
         .copied()
@@ -865,6 +892,32 @@ fn nearest_window_percent(width: i32, height: i32) -> Option<u32> {
 
 fn load_window_size() -> Option<(i32, i32)> {
     load_window_percent().and_then(window_size_for_percent)
+}
+
+fn row_checkbox(row: &gtk::ListBoxRow) -> Option<gtk::CheckButton> {
+    let line = row.child()?.downcast::<gtk::Box>().ok()?;
+    line.first_child()?.downcast::<gtk::CheckButton>().ok()
+}
+
+fn prepend_row_checkbox(row: &gtk::ListBoxRow, checkbox: &gtk::CheckButton) {
+    if let Some(line) = row.child().and_then(|child| child.downcast::<gtk::Box>().ok()) {
+        line.prepend(checkbox);
+    }
+}
+
+fn wire_checkbox_toggle(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let u = ui.clone();
+    let s = state.clone();
+    ui.checkbox_toggle.connect_toggled(move |button| {
+        let show = button.is_active();
+        button.set_label(if show { "Hide checkboxes" } else { "Show checkboxes" });
+        s.borrow_mut().show_checkboxes = show;
+        match s.borrow().view {
+            View::Library => render_library(&u, &s),
+            View::Playlist => refresh_playlist_page(&u, &s),
+            View::Queue => {}
+        }
+    });
 }
 
 fn show_error(message: &str) {
@@ -1027,6 +1080,29 @@ fn render_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         let art = track_art(state, &track);
         let row = track_row(&track, art.as_deref());
         let track_id = track.id;
+        if state.borrow().show_checkboxes {
+            let checkbox = gtk::CheckButton::new();
+            checkbox.set_tooltip_text(Some("Select track"));
+            prepend_row_checkbox(&row, &checkbox);
+            let check_state = state.clone();
+            let check_ui = ui.clone();
+            checkbox.connect_toggled(move |check| {
+                if *check_ui.suppress_checks.borrow() {
+                    return;
+                }
+                {
+                    let mut st = check_state.borrow_mut();
+                    if check.is_active() {
+                        st.selected.insert(track_id);
+                    } else {
+                        st.selected.remove(&track_id);
+                    }
+                    st.selection_anchor = Some(track_id);
+                    st.selection_focus = Some(track_id);
+                }
+                update_selection_ui(&check_ui, &check_state);
+            });
+        }
         let click = gtk::GestureClick::new();
         click.set_button(gdk::BUTTON_PRIMARY);
         let s = state.clone();
@@ -1106,13 +1182,18 @@ fn update_selection_ui(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         let st = state.borrow();
         (st.selected.clone(), st.visible.len(), st.selection_target)
     };
+    ui.suppress_checks.replace(true);
     for (row, id) in ui.library_rows.borrow().iter() {
         if selected.contains(id) {
             row.add_css_class("selected");
         } else {
             row.remove_css_class("selected");
         }
+        if let Some(checkbox) = row_checkbox(row) {
+            checkbox.set_active(selected.contains(id));
+        }
     }
+    ui.suppress_checks.replace(false);
     ui.selection_label
         .set_text(&format!("{} selected of {} visible", selected.len(), visible));
     ui.add_selected
@@ -1121,13 +1202,18 @@ fn update_selection_ui(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
 
 fn update_playlist_selection_ui(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let selected = state.borrow().playlist_selected.clone();
+    ui.suppress_checks.replace(true);
     for (row, entry_id) in ui.playlist_rows.borrow().iter() {
         if selected.contains(entry_id) {
             row.add_css_class("selected");
         } else {
             row.remove_css_class("selected");
         }
+        if let Some(checkbox) = row_checkbox(row) {
+            checkbox.set_active(selected.contains(entry_id));
+        }
     }
+    ui.suppress_checks.replace(false);
 }
 
 fn clear_list(list: &gtk::ListBox) {
@@ -1358,6 +1444,29 @@ fn playlist_row(
     row.set_child(Some(&line));
     let entry_id = entry.entry_id;
     let track_id = entry.track.id;
+    if state.borrow().show_checkboxes {
+        let checkbox = gtk::CheckButton::new();
+        checkbox.set_tooltip_text(Some("Select track"));
+        prepend_row_checkbox(&row, &checkbox);
+        let check_state = state.clone();
+        let check_ui = ui.clone();
+        checkbox.connect_toggled(move |check| {
+            if *check_ui.suppress_checks.borrow() {
+                return;
+            }
+            {
+                let mut st = check_state.borrow_mut();
+                if check.is_active() {
+                    st.playlist_selected.insert(entry_id);
+                } else {
+                    st.playlist_selected.remove(&entry_id);
+                }
+                st.playlist_selection_anchor = Some(entry_id);
+                st.playlist_selection_focus = Some(entry_id);
+            }
+            update_playlist_selection_ui(&check_ui, &check_state);
+        });
+    }
     let click = gtk::GestureClick::new();
     click.set_button(gdk::BUTTON_PRIMARY);
     let s = state.clone();
@@ -1939,15 +2048,15 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     window_appearance.set_xalign(0.0);
     window_appearance.add_css_class("section-title");
     content.append(&window_appearance);
-    let percent_names = ["50%", "60%", "70%", "75%", "80%", "90%", "100%"];
+    let percent_names = ["80%", "90%", "100%", "110%", "120%"];
     let percent_drop = gtk::DropDown::from_strings(&percent_names);
     let initial_percent = load_window_percent()
         .or_else(|| nearest_window_percent(ui.window.width(), ui.window.height()))
-        .unwrap_or(75);
+        .unwrap_or(100);
     let initial_index = WINDOW_PERCENTAGES
         .iter()
         .position(|percent| *percent == initial_percent)
-        .unwrap_or(3);
+        .unwrap_or(2);
     percent_drop.set_selected(initial_index as u32);
     let percent_parent = ui.window.clone();
     let percent_status = ui.status.clone();
@@ -1955,7 +2064,7 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         let percent = WINDOW_PERCENTAGES
             .get(drop.selected() as usize)
             .copied()
-            .unwrap_or(75);
+            .unwrap_or(100);
         save_window_percent(percent);
         if let Some((width, height)) = window_size_for_percent(percent) {
             percent_parent.set_default_size(width, height);

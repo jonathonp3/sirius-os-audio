@@ -18,6 +18,9 @@
     <category>Music</category>
   </categories>
   <releases>
+    <release version="0.2.15" date="2026-12-21">
+      <description><p>Adds an optional checkbox mode toggle, keeps checkboxes hidden by default, updates the window-size scale to 80–120 percent with 100 as default, and improves now-playing artist/album color hierarchy.</p></description>
+    </release>
     <release version="0.2.14" date="2026-12-21">
       <description><p>Removes per-track checkboxes while keeping click and keyboard multi-selection, and adds a persisted window-size percentage setting to Bellatrix settings.</p></description>
     </release>

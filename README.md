@@ -22,7 +22,8 @@ daemon. Add music in one app and it is available in the other immediately.
 - Playlists: create, rename, add, remove, reorder, export M3U8, with Album, Year, and Genre columns
 - Grouped, theme-aware right-click track menus in Rigel and Bellatrix: Add to Queue, Add to Playlist, browse Genre/Artist/Album, cut, copy, paste, remove, and Properties
 - Matching multi-selection in the library and playlists
-- Window-size percentage settings in Bellatrix and Rigel, based on the primary monitor
+- Optional Bellatrix checkbox mode, hidden by default and enabled from the sidebar
+- Window-size percentage settings in Bellatrix and Rigel, 80–120% with 100% default
 - Drag playlist entries to reorder them
 - Tag editing for common text fields and front cover
 - Duplicate detection with optional removal from the app and disk

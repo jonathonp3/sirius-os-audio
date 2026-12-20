@@ -34,7 +34,7 @@ use sirius_audio_protocol::queue::{
 use sirius_audio_protocol::{EmptyParams, Event};
 
 const ABOUT_ICON: &[u8] = include_bytes!("../packaging/org.siriusos.Rigel.png");
-const WINDOW_PERCENTAGES: [u32; 7] = [50, 60, 70, 75, 80, 90, 100];
+const WINDOW_PERCENTAGES: [u32; 5] = [80, 90, 100, 110, 120];
 
 thread_local! {
     static CSS_PROVIDER: RefCell<Option<gtk::CssProvider>> =
@@ -234,7 +234,9 @@ fn build_ui(app: &adw::Application) {
         art_id: None,
     }));
 
-    let (window_width, window_height) = load_window_size().unwrap_or((1080, 760));
+    let (window_width, window_height) = load_window_size()
+        .or_else(|| window_size_for_percent(100))
+        .unwrap_or((1080, 760));
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Rigel")
@@ -592,8 +594,8 @@ fn install_css() {
     .now-panel { padding: 18px 24px; }
     .album-art { border-radius: 12px; background-color: #273338; }
     .track-title { font-size: 24px; font-weight: 800; color: #c3c7d1; }
-    .track-artist { font-size: 16px; color: #aeb5bd; }
-    .track-album { font-size: 14px; color: #8b99a0; }
+    .track-artist { font-size: 16px; color: #8b99a0; }
+    .track-album { font-size: 14px; color: #6f7d84; }
     .time { font-size: 11px; color: #8b99a0; font-feature-settings: "tnum"; }
     .transport { background: transparent; border: none; box-shadow: none; min-width: 42px; min-height: 42px; }
     .play-button { min-width: 56px; min-height: 56px; border-radius: 28px; background-color: #76a7a7; color: #0f1e20; }
@@ -895,15 +897,15 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
     window_title.set_xalign(0.0);
     window_title.add_css_class("section-title");
     content.append(&window_title);
-    let percent_names = ["50%", "60%", "70%", "75%", "80%", "90%", "100%"];
+    let percent_names = ["80%", "90%", "100%", "110%", "120%"];
     let percent_drop = gtk::DropDown::from_strings(&percent_names);
     let initial_percent = load_window_percent()
         .or_else(|| nearest_window_percent(parent.width(), parent.height()))
-        .unwrap_or(75);
+        .unwrap_or(100);
     let initial_index = WINDOW_PERCENTAGES
         .iter()
         .position(|percent| *percent == initial_percent)
-        .unwrap_or(3);
+        .unwrap_or(2);
     percent_drop.set_selected(initial_index as u32);
     let percent_parent = parent.clone();
     let percent_status = status.clone();
@@ -911,7 +913,7 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
         let percent = WINDOW_PERCENTAGES
             .get(drop.selected() as usize)
             .copied()
-            .unwrap_or(75);
+            .unwrap_or(100);
         save_window_percent(percent);
         if let Some((width, height)) = window_size_for_percent(percent) {
             percent_parent.set_default_size(width, height);
@@ -1064,11 +1066,26 @@ fn save_window_config(value: &serde_json::Value) {
 }
 
 fn load_window_percent() -> Option<u32> {
-    load_window_config()?
+    let config = load_window_config()?;
+    let value = config
         .get("size_percent")
         .and_then(serde_json::Value::as_u64)
-        .and_then(|value| u32::try_from(value).ok())
-        .filter(|value| (30..=100).contains(value))
+        .and_then(|value| u32::try_from(value).ok())?;
+    let scaled = config
+        .get("window_scale")
+        .and_then(serde_json::Value::as_u64)
+        == Some(2);
+    if !scaled {
+        let target = f64::from(value) * 5.0 / 3.0;
+        return WINDOW_PERCENTAGES
+            .iter()
+            .copied()
+            .min_by_key(|percent| ((f64::from(*percent) - target).abs() * 1000.0) as i64);
+    }
+    WINDOW_PERCENTAGES
+        .iter()
+        .copied()
+        .min_by_key(|percent| ((f64::from(*percent) - f64::from(value)).abs() * 1000.0) as i64)
 }
 
 fn screen_size() -> Option<(i32, i32)> {
@@ -1082,8 +1099,8 @@ fn screen_size() -> Option<(i32, i32)> {
 
 fn window_size_for_percent(percent: u32) -> Option<(i32, i32)> {
     let (screen_width, screen_height) = screen_size()?;
-    let width = (f64::from(screen_width) * f64::from(percent) / 100.0).round() as i32;
-    let height = (f64::from(screen_height) * f64::from(percent) / 100.0).round() as i32;
+    let width = (f64::from(screen_width) * f64::from(percent) * 0.006).round() as i32;
+    let height = (f64::from(screen_height) * f64::from(percent) * 0.006).round() as i32;
     Some((width.max(900), height.max(600)))
 }
 
@@ -1092,9 +1109,10 @@ fn nearest_window_percent(width: i32, height: i32) -> Option<u32> {
     if width <= 0 || height <= 0 || screen_width <= 0 || screen_height <= 0 {
         return None;
     }
-    let target = ((f64::from(width) / f64::from(screen_width))
+    let target = (((f64::from(width) / f64::from(screen_width))
         + (f64::from(height) / f64::from(screen_height)))
-        * 50.0;
+        * 50.0)
+        / 0.6;
     WINDOW_PERCENTAGES
         .iter()
         .copied()
@@ -1130,6 +1148,7 @@ fn save_window_percent(percent: u32) {
     let mut value = load_window_config().unwrap_or_else(|| serde_json::json!({}));
     if let Some(object) = value.as_object_mut() {
         object.insert("size_percent".into(), serde_json::json!(percent));
+        object.insert("window_scale".into(), serde_json::json!(2));
     }
     save_window_config(&value);
 }
@@ -1371,13 +1390,20 @@ fn load_art(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track: Option<&Track>) {
 
 fn play_track(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_id: i64) {
     let client = state.borrow().client.clone();
-    let _: Result<QueueAddResult, _> = client.call(
-        "queue.add",
-        &QueueAddParams {
-            track_ids: vec![track_id],
-            position: None,
-        },
-    );
+    let already_queued = state
+        .borrow()
+        .queue
+        .iter()
+        .any(|item| item.track_id == track_id);
+    if !already_queued {
+        let _: Result<QueueAddResult, _> = client.call(
+            "queue.add",
+            &QueueAddParams {
+                track_ids: vec![track_id],
+                position: None,
+            },
+        );
+    }
     let result: Result<PlayerPlayResult, _> = client.call(
         "player.play",
         &PlayerPlayParams {
@@ -1491,7 +1517,10 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         click.set_button(gdk::BUTTON_PRIMARY);
         let click_state = s.clone();
         let click_ui = u.clone();
-        click.connect_released(move |gesture, _, _, _| {
+        click.connect_released(move |gesture, n_press, _, _| {
+            if n_press != 1 {
+                return;
+            }
             let modifiers = gesture.current_event_state();
             let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
             let shift = modifiers.contains(gdk::ModifierType::SHIFT_MASK);
@@ -1504,9 +1533,7 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
                     order.iter().position(|id| *id == track_id),
                 ) {
                     let (start, end) = if a <= b { (a, b) } else { (b, a) };
-                    for id in &order[start..=end] {
-                        state.selected.insert(*id);
-                    }
+                    state.selected = order[start..=end].iter().copied().collect();
                 } else {
                     state.selected.insert(track_id);
                 }
