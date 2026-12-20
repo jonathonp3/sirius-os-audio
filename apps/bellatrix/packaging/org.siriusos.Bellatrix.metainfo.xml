@@ -18,6 +18,9 @@
     <category>Music</category>
   </categories>
   <releases>
+    <release version="0.2.12" date="2026-12-21">
+      <description><p>Adds per-track checkboxes, shared library/playlist multi-selection with keyboard shortcuts, drag-to-reorder playlist entries, and shortens the context-menu Properties label. Removes the per-row Remove and arrow buttons.</p></description>
+    </release>
     <release version="0.2.11" date="2026-12-21">
       <description><p>Add right-click context menus for library and playlist tracks with Cut, Copy, Paste into playlist, Remove, and Properties (edit tags).</p></description>
     </release>
