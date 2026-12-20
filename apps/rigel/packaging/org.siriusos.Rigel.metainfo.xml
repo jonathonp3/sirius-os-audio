@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.45" date="2026-12-21">
+      <description><p>Constrain album artwork in a fixed 500×500 frame and lower the Rigel window minimum size so the window can resize smaller.</p></description>
+    </release>
     <release version="0.1.44" date="2026-12-21">
       <description><p>Fix the now-playing artwork to a consistent 500×500 size.</p></description>
     </release>

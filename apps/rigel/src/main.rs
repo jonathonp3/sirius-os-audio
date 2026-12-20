@@ -252,7 +252,7 @@ fn build_ui(app: &adw::Application) {
         .default_height(window_height)
         .resizable(true)
         .build();
-    window.set_size_request(900, 600);
+    window.set_size_request(520, 520);
     let escape = gtk::EventControllerKey::new();
     let escape_window = window.clone();
     escape.connect_key_pressed(move |_, key, _, _| {
@@ -290,13 +290,17 @@ fn build_ui(app: &adw::Application) {
     install_css();
     apply_theme_color_scheme();
     let art = gtk::Picture::new();
-    art.set_size_request(500, 500);
     art.set_content_fit(gtk::ContentFit::Cover);
     art.set_can_shrink(true);
-    art.set_halign(gtk::Align::Center);
-    art.set_hexpand(false);
+    art.set_hexpand(true);
+    art.set_vexpand(true);
     art.add_css_class("album-art");
-    art.set_vexpand(false);
+    let art_frame = gtk::AspectFrame::new(0.5, 0.5, 1.0, false);
+    art_frame.set_size_request(500, 500);
+    art_frame.set_halign(gtk::Align::Center);
+    art_frame.set_hexpand(false);
+    art_frame.set_vexpand(false);
+    art_frame.set_child(Some(&art));
 
     let title = gtk::Label::new(None);
     title.add_css_class("track-title");
@@ -348,7 +352,7 @@ fn build_ui(app: &adw::Application) {
     now_panel.add_css_class("now-panel");
     now_panel.set_width_request(500);
     now_panel.set_valign(gtk::Align::Start);
-    now_panel.append(&art);
+    now_panel.append(&art_frame);
     now_panel.append(&title);
     now_panel.append(&artist);
     now_panel.append(&album);
@@ -601,7 +605,7 @@ fn apply_theme_color_scheme() {
 fn install_css() {
     let css = r#"
     window { background-color: #1e282c; color: #c3c7d1; }
-    .now-panel { padding: 18px 24px; }
+    .now-panel { padding: 12px 16px; }
     .album-art { border-radius: 12px; background-color: #273338; }
     .track-title { font-size: 24px; font-weight: 800; color: #c3c7d1; }
     .track-artist { font-size: 16px; color: #8b99a0; }
