@@ -127,6 +127,10 @@ struct State {
     queue: Vec<QueueItem>,
     library: Vec<Track>,
     selected: HashSet<i64>,
+    selected_rows: HashSet<usize>,
+    selection_anchor_row: Option<usize>,
+    selection_focus_row: Option<usize>,
+    selection_row_view: Option<RowView>,
     selection_anchor: Option<i64>,
     selection_focus: Option<i64>,
     selection_order: Vec<i64>,
@@ -215,6 +219,10 @@ fn build_ui(app: &adw::Application) {
         queue: Vec::new(),
         library: Vec::new(),
         selected: HashSet::new(),
+        selected_rows: HashSet::new(),
+        selection_anchor_row: None,
+        selection_focus_row: None,
+        selection_row_view: None,
         selection_anchor: None,
         selection_focus: None,
         selection_order: Vec::new(),
@@ -284,7 +292,9 @@ fn build_ui(app: &adw::Application) {
     let art = gtk::Picture::new();
     art.set_size_request(300, 300);
     art.set_content_fit(gtk::ContentFit::Cover);
-    art.set_can_shrink(false);
+    art.set_can_shrink(true);
+    art.set_halign(gtk::Align::Center);
+    art.set_hexpand(false);
     art.add_css_class("album-art");
     art.set_vexpand(false);
 
@@ -1417,6 +1427,19 @@ fn play_track(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_id: i64) {
 }
 
 fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let current_view = row_view(&state.borrow());
+    {
+        let mut st = state.borrow_mut();
+        if st.selection_row_view != Some(current_view) || st.show_playlists {
+            st.selected_rows.clear();
+            st.selected.clear();
+            st.selection_anchor_row = None;
+            st.selection_focus_row = None;
+            st.selection_anchor = None;
+            st.selection_focus = None;
+            st.selection_row_view = Some(current_view);
+        }
+    }
     while let Some(child) = ui.queue_list.first_child() {
         ui.queue_list.remove(&child);
     }
@@ -1484,7 +1507,7 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     ui.queue_count.set_text(&format!("{} tracks", tracks.len()));
     let order: Vec<i64> = tracks.iter().map(|track| track.id).collect();
     state.borrow_mut().selection_order = order;
-    for track in tracks {
+    for (row_index, track) in tracks.into_iter().enumerate() {
         let row = gtk::ListBoxRow::new();
         row.add_css_class("track-row");
         if state.borrow().selected.contains(&track.id) {
@@ -1518,51 +1541,57 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         let click_state = s.clone();
         let click_ui = u.clone();
         click.connect_released(move |gesture, n_press, _, _| {
-            if n_press != 1 {
-                return;
-            }
             let modifiers = gesture.current_event_state();
             let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
             let shift = modifiers.contains(gdk::ModifierType::SHIFT_MASK);
-            if shift {
+            if n_press == 2 && !ctrl && !shift {
+                play_track(&click_ui, &click_state, track_id);
+                return;
+            }
+            if n_press != 1 {
+                return;
+            }
+            {
                 let mut state = click_state.borrow_mut();
                 let order = state.selection_order.clone();
-                let anchor = state.selection_anchor.unwrap_or(track_id);
-                if let (Some(a), Some(b)) = (
-                    order.iter().position(|id| *id == anchor),
-                    order.iter().position(|id| *id == track_id),
-                ) {
-                    let (start, end) = if a <= b { (a, b) } else { (b, a) };
-                    state.selected = order[start..=end].iter().copied().collect();
+                if shift {
+                    let anchor = state.selection_anchor_row.unwrap_or(row_index);
+                    let (start, end) = if anchor <= row_index {
+                        (anchor, row_index)
+                    } else {
+                        (row_index, anchor)
+                    };
+                    state.selected_rows = (start..=end).collect();
+                    state.selection_anchor_row = Some(anchor);
+                } else if ctrl {
+                    if !state.selected_rows.remove(&row_index) {
+                        state.selected_rows.insert(row_index);
+                    }
+                    state.selection_anchor_row = Some(row_index);
                 } else {
-                    state.selected.insert(track_id);
+                    state.selected_rows.clear();
+                    state.selected_rows.insert(row_index);
+                    state.selection_anchor_row = Some(row_index);
                 }
-                state.selection_anchor = Some(anchor);
-                state.selection_focus = Some(track_id);
-                drop(state);
-                render_list(&click_ui, &click_state);
-                click_ui.queue_list.grab_focus();
-            } else if ctrl {
-                let mut state = click_state.borrow_mut();
-                if !state.selected.remove(&track_id) {
-                    state.selected.insert(track_id);
-                }
-                state.selection_anchor = Some(track_id);
-                state.selection_focus = Some(track_id);
-                drop(state);
-                render_list(&click_ui, &click_state);
-                click_ui.queue_list.grab_focus();
-            } else {
-                {
-                    let mut state = click_state.borrow_mut();
-                    state.selected.clear();
-                    state.selected.insert(track_id);
+                state.selection_focus_row = Some(row_index);
+                state.selected = state
+                    .selected_rows
+                    .iter()
+                    .filter_map(|index| order.get(*index).copied())
+                    .collect();
+                if shift {
+                    state.selection_anchor = state
+                        .selected_rows
+                        .iter()
+                        .filter_map(|index| order.get(*index).copied())
+                        .next();
+                } else {
                     state.selection_anchor = Some(track_id);
-                    state.selection_focus = Some(track_id);
                 }
-                play_track(&click_ui, &click_state, track_id);
-                click_ui.queue_list.grab_focus();
+                state.selection_focus = Some(track_id);
             }
+            update_selection_ui(&click_ui, &click_state);
+            click_ui.queue_list.grab_focus();
         });
         row.add_controller(click);
         let secondary = gtk::GestureClick::new();
@@ -1634,18 +1663,27 @@ fn range_ids(order: &[i64], anchor: i64, focus: i64) -> Vec<i64> {
 }
 
 fn update_selection_ui(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
-    let (selected, order) = {
+    let (selected, selected_rows, order) = {
         let st = state.borrow();
-        (st.selected.clone(), st.selection_order.clone())
+        (st.selected.clone(), st.selected_rows.clone(), st.selection_order.clone())
     };
-    for (row, id) in ui.rows.borrow().iter() {
-        if selected.contains(id) {
+    for (index, (row, id)) in ui.rows.borrow().iter().enumerate() {
+        let is_selected = if selected_rows.is_empty() {
+            selected.contains(id)
+        } else {
+            selected_rows.contains(&index)
+        };
+        if is_selected {
             row.add_css_class("selected");
         } else {
             row.remove_css_class("selected");
         }
     }
-    let count = order.iter().filter(|id| selected.contains(id)).count();
+    let count = if selected_rows.is_empty() {
+        order.iter().filter(|id| selected.contains(id)).count()
+    } else {
+        selected_rows.len()
+    };
     ui.selection_label
         .set_text(&format!("Ctrl/Shift-click to select · {count} selected"));
 }
@@ -1655,6 +1693,7 @@ fn context_track_ids(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_id: i64) -> 
     if !already_selected {
         {
             let mut st = state.borrow_mut();
+            st.selected_rows.clear();
             st.selected.clear();
             st.selected.insert(track_id);
             st.selection_anchor = Some(track_id);
@@ -1719,6 +1758,7 @@ fn attach_selection_keyboard(list: &gtk::ListBox, ui: &Rc<Ui>, state: &Rc<RefCel
         let extend = shift || control;
         {
             let mut st = s.borrow_mut();
+            st.selected_rows.clear();
             if extend {
                 let anchor = anchor.unwrap_or(next_id);
                 let ids = range_ids(&order, anchor, next_id);
