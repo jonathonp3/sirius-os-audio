@@ -33,6 +33,11 @@ use sirius_audio_protocol::{EmptyParams, Event};
 const ABOUT_ICON: &[u8] = include_bytes!("../packaging/org.siriusos.Rigel.png");
 const WINDOW_PERCENTAGES: [u32; 7] = [50, 60, 70, 75, 80, 90, 100];
 
+thread_local! {
+    static CSS_PROVIDER: RefCell<Option<gtk::CssProvider>> =
+        const { RefCell::new(None) };
+}
+
 fn about_logo() -> Option<gtk::gdk::MemoryTexture> {
     let rgba = image::load_from_memory(ABOUT_ICON).ok()?.to_rgba8();
     let (width, height) = rgba.dimensions();
@@ -241,6 +246,7 @@ fn build_ui(app: &adw::Application) {
     });
 
     install_css();
+    apply_theme_color_scheme();
     let art = gtk::Picture::new();
     art.set_size_request(300, 300);
     art.set_content_fit(gtk::ContentFit::Cover);
@@ -593,29 +599,37 @@ fn build_ui(app: &adw::Application) {
     window.present();
 }
 
+fn apply_theme_color_scheme() {
+    adw::StyleManager::default().set_color_scheme(if sirius_audio_theme::current().is_light() {
+        adw::ColorScheme::ForceLight
+    } else {
+        adw::ColorScheme::ForceDark
+    });
+}
+
 fn install_css() {
     let css = r#"
     window { background-color: #1e282c; color: #c3c7d1; }
     .now-panel { padding: 18px 24px; }
     .album-art { border-radius: 12px; background-color: #273338; }
-    .track-title { font-size: 22px; font-weight: 800; }
-    .track-artist { font-size: 14px; color: #aeb5bd; }
-    .track-album { font-size: 12px; color: #8b99a0; }
+    .track-title { font-size: 23px; font-weight: 800; color: #c3c7d1; }
+    .track-artist { font-size: 15px; color: #aeb5bd; }
+    .track-album { font-size: 13px; color: #8b99a0; }
     .time { font-size: 11px; color: #8b99a0; font-feature-settings: "tnum"; }
     .transport { background: transparent; border: none; box-shadow: none; min-width: 42px; min-height: 42px; }
     .play-button { min-width: 56px; min-height: 56px; border-radius: 28px; background-color: #76a7a7; color: #0f1e20; }
     .section-title { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #8b99a0; }
     .dim { font-size: 11px; color: #6f7d84; }
     .status { font-size: 11px; color: #6f7d84; padding-top: 4px; }
-    headerbar { background-color: #1e282c; border-bottom: 1px solid #344248; box-shadow: none; }
+    headerbar { background-color: #1e282c; color: #c3c7d1; border-bottom: 1px solid #344248; box-shadow: none; }
     .queue-pane { background-color: transparent; border-left: 1px solid #344248; padding: 18px 20px; }
     .dock { background-color: transparent; border-top: 1px solid #344248; padding: 10px 20px; }
     .track-list { background: transparent; }
     .track-row { padding: 8px 10px; border-radius: 8px; }
     .track-row:hover { background-color: alpha(#76a7a7, 0.06); }
     .track-row.selected { background-color: alpha(#76a7a7, 0.30); }
-    .row-title { font-weight: 600; font-size: 13px; }
-    .row-artist { font-size: 11px; color: #8b99a0; }
+    .row-title { font-weight: 600; font-size: 14px; color: #c3c7d1; }
+    .row-artist { font-size: 12px; color: #8b99a0; }
     .row-time { font-size: 11px; color: #6f7d84; }
     "#;
     let palette = sirius_audio_theme::current();
@@ -637,11 +651,17 @@ fn install_css() {
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&css);
     if let Some(display) = gtk::gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
+        CSS_PROVIDER.with(|slot| {
+            if let Some(previous) = slot.borrow_mut().take() {
+                gtk::style_context_remove_provider_for_display(&display, &previous);
+            }
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+            *slot.borrow_mut() = Some(provider);
+        });
     }
 }
 

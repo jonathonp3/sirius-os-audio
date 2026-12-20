@@ -41,6 +41,11 @@ use browse::{filter_and_sort, range_ids, selected_visible, SearchField, SortKey}
 
 const ABOUT_ICON: &[u8] = include_bytes!("../packaging/org.siriusos.Bellatrix.png");
 
+thread_local! {
+    static CSS_PROVIDER: RefCell<Option<gtk::CssProvider>> =
+        const { RefCell::new(None) };
+}
+
 fn about_logo() -> Option<gtk::gdk::MemoryTexture> {
     let rgba = image::load_from_memory(ABOUT_ICON).ok()?.to_rgba8();
     let (width, height) = rgba.dimensions();
@@ -257,6 +262,7 @@ fn build_ui(app: &adw::Application) {
     let state = Rc::new(RefCell::new(initial));
 
     install_css();
+    apply_theme_color_scheme();
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Bellatrix")
@@ -681,14 +687,22 @@ fn visualizer_heights(bands: &[f32], height: f64) -> Vec<f64> {
         .collect()
 }
 
+fn apply_theme_color_scheme() {
+    adw::StyleManager::default().set_color_scheme(if theme::current().is_light() {
+        adw::ColorScheme::ForceLight
+    } else {
+        adw::ColorScheme::ForceDark
+    });
+}
+
 fn install_css() {
     let palette = theme::current();
     let css = r#"
     window, .background { background-color: #1e282c; color: #c3c7d1; }
-    headerbar { background-color: #1e282c; border-bottom: 1px solid #344248; box-shadow: none; }
+    headerbar { background-color: #1e282c; color: #c3c7d1; border-bottom: 1px solid #344248; box-shadow: none; }
     .sidebar { background-color: #222e32; border-right: 1px solid #344248; padding: 14px; }
     .library-page { padding: 18px; background-color: #1e282c; }
-    .page-title { font-size: 22px; font-weight: 800; }
+    .page-title { font-size: 22px; font-weight: 800; color: #c3c7d1; }
     .section-title { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #8b99a0; }
     .dim { font-size: 11px; color: #8b99a0; }
     .status { font-size: 11px; color: #6f7d84; padding-top: 4px; }
@@ -700,7 +714,7 @@ fn install_css() {
     .playlist-row.selected, .track-row.selected { background-color: alpha(#76a7a7, 0.30); }
     .track-row { padding: 7px 10px; border-radius: 8px; }
     .column-header { padding: 0 10px 4px 10px; color: #6f7d84; font-size: 11px; font-weight: 700; }
-    .row-title { font-weight: 600; font-size: 14px; }
+    .row-title { font-weight: 600; font-size: 14px; color: #c3c7d1; }
     .row-artist { font-size: 12px; color: #8b99a0; }
     .row-meta { font-size: 12px; color: #8b99a0; }
     .row-time { font-size: 11px; color: #6f7d84; font-feature-settings: "tnum"; }
@@ -708,7 +722,7 @@ fn install_css() {
     .row-art { border-radius: 5px; background-color: #273338; }
     .visualizer { background-color: #273338; border-radius: 8px; }
     .player-bar { background-color: #222e32; border-top: 1px solid #344248; padding: 2px 16px; }
-    .now-title { font-weight: 700; font-size: 15px; }
+    .now-title { font-weight: 700; font-size: 15px; color: #c3c7d1; }
     .now-subtitle { font-size: 12px; color: #aeb5bd; }
     .now-album { font-size: 11px; color: #8b99a0; }
     .time { font-size: 11px; color: #8b99a0; font-feature-settings: "tnum"; }
@@ -729,11 +743,17 @@ fn install_css() {
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&css);
     if let Some(display) = gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
+        CSS_PROVIDER.with(|slot| {
+            if let Some(previous) = slot.borrow_mut().take() {
+                gtk::style_context_remove_provider_for_display(&display, &previous);
+            }
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+            *slot.borrow_mut() = Some(provider);
+        });
     }
 }
 
