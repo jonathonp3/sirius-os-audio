@@ -296,7 +296,7 @@ fn build_ui(app: &adw::Application) {
     art.set_vexpand(true);
     art.add_css_class("album-art");
     let art_frame = gtk::AspectFrame::new(0.5, 0.5, 1.0, false);
-    art_frame.set_size_request(500, 500);
+    art_frame.set_size_request(300, 300);
     art_frame.set_halign(gtk::Align::Center);
     art_frame.set_hexpand(false);
     art_frame.set_vexpand(false);
@@ -350,7 +350,6 @@ fn build_ui(app: &adw::Application) {
 
     let now_panel = gtk::Box::new(gtk::Orientation::Vertical, 12);
     now_panel.add_css_class("now-panel");
-    now_panel.set_width_request(500);
     now_panel.set_valign(gtk::Align::Start);
     now_panel.append(&art_frame);
     now_panel.append(&title);
@@ -441,10 +440,24 @@ fn build_ui(app: &adw::Application) {
     window.set_content(Some(&toolbar));
 
     let responsive_queue = right.clone();
+    let responsive_art = art_frame.clone();
     let responsive_window = window.clone();
     glib::timeout_add_local(Duration::from_millis(200), move || {
-        let compact = responsive_window.width() > 0 && responsive_window.width() < 840;
+        let width = responsive_window.width();
+        let height = responsive_window.height();
+        if width <= 0 || height <= 0 {
+            return ControlFlow::Continue;
+        }
+        let compact = width < 840;
         responsive_queue.set_visible(!compact);
+        let horizontal = if compact {
+            width - 32
+        } else {
+            500
+        };
+        let vertical = height - 250;
+        let art_size = horizontal.min(vertical).clamp(140, 500);
+        responsive_art.set_size_request(art_size, art_size);
         ControlFlow::Continue
     });
 
