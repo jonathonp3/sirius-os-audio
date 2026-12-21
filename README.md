@@ -37,7 +37,11 @@ daemon. Add music in one app and it is available in the other immediately.
 
 ## Install the AppImage
 
-Download the latest release:
+Gearlever is the supported way to install and update Rigel and Bellatrix. See
+[docs/gearlever-releases.md](docs/gearlever-releases.md) for the release
+contract and update procedure.
+
+For manual testing, download the latest release:
 
 https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest
 
@@ -94,7 +98,7 @@ apps can be open at once and share playback, queue, library and playlists.
 
 ## Integrate with Gearlever
 
-Gearlever is the recommended way to install and update the AppImages on GNOME.
+Gearlever is the supported way to install and update the AppImages on GNOME.
 It creates the desktop entry and icon and tracks updates.
 
 For each app, for example Rigel:
@@ -114,21 +118,19 @@ does not need any extra files from you.
 
 ## Updating
 
-Option 1 — Gearlever:
+Gearlever is the supported update path:
 
 1. Quit the running app from the tray (**Quit**).
 2. Open Gearlever and update the app.
 3. Launch it again.
 
-Option 2 — manual replacement:
-
-1. Quit both apps from the tray.
-2. Download the new `Rigel-*.AppImage` / `Bellatrix-*.AppImage`.
-3. Replace the old file and mark it executable.
-
 The release also includes `.zsync` files. Tools that support zsync (including
 Gearlever) can use them to download only changed blocks. The `.sha256` file is
 for verification.
+
+Do not replace files under `~/.local/appimages/` by hand; that bypasses the
+recorded version and breaks updates. See
+[docs/gearlever-releases.md](docs/gearlever-releases.md).
 
 If an AppImage says it cannot mount, try:
 
