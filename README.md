@@ -241,5 +241,4 @@ data.
 - [UI and album art rules](docs/UI.md)
 - [Custom themes](docs/THEMES.md)
 - [Database schema](docs/SCHEMA.md)
-- [Development, commit and push rules](docs/DEVELOPMENT.md)
 - [AppImage packaging and release rules](docs/PACKAGING.md)

@@ -8,7 +8,6 @@ Start with the specification, then the protocol and schema before writing code.
 | [PROTOCOL.md](PROTOCOL.md) | JSON-RPC methods, events, errors, playlist export contract |
 | [UI.md](UI.md) | Album-art sizes, responsive layout, fallbacks, acceptance checks |
 | [SCHEMA.md](SCHEMA.md) | SQLite tables, invariants, migrations |
-| [DEVELOPMENT.md](DEVELOPMENT.md) | Layout, tests, commits, branches, push/PR rules |
 | [PACKAGING.md](PACKAGING.md) | AppImage build and release rules |
 | [gearlever-releases.md](gearlever-releases.md) | Gearlever release contract, updates, and troubleshooting for Rigel and Bellatrix |
 | [FIRST_PROMPT.md](FIRST_PROMPT.md) | The first agent task and runner command |

@@ -25,7 +25,7 @@ Before editing, run `pwd` and `head -5 README.md`. The README must say
 report "wrong workspace" without creating or changing files.
 
 Read first: README.md, docs/SPEC.md, docs/PROTOCOL.md,
-docs/SCHEMA.md, docs/DEVELOPMENT.md.
+docs/SCHEMA.md.
 
 Task: Milestone 1A — create a compiling Rust workspace and the engine contract
 skeleton. This is a scaffold step, not the full engine.
@@ -89,8 +89,7 @@ Before editing, run `pwd` and `head -5 README.md`. The README must say
 "Sirius OS Audio". If it says "Sober Shader Manager" or anything else, stop and
 report "wrong workspace" without creating or changing files.
 
-Read README.md, docs/SPEC.md, docs/PROTOCOL.md, docs/SCHEMA.md,
-docs/DEVELOPMENT.md.
+Read README.md, docs/SPEC.md, docs/PROTOCOL.md, docs/SCHEMA.md.
 
 Milestone 1A: bootstrap the Rust workspace only. No scan, playback, queue
 logic, playlists, export, tag writing, GUI or AppImages.
