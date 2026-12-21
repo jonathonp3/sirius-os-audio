@@ -241,4 +241,3 @@ data.
 - [Database schema](docs/SCHEMA.md)
 - [Development, commit and push rules](docs/DEVELOPMENT.md)
 - [AppImage packaging and release rules](docs/PACKAGING.md)
-- [Agent rules](AGENTS.md)

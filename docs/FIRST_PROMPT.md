@@ -24,7 +24,7 @@ Before editing, run `pwd` and `head -5 README.md`. The README must say
 "Sirius OS Audio". If it says "Sober Shader Manager" or anything else, stop and
 report "wrong workspace" without creating or changing files.
 
-Read first: README.md, AGENTS.md, docs/SPEC.md, docs/PROTOCOL.md,
+Read first: README.md, docs/SPEC.md, docs/PROTOCOL.md,
 docs/SCHEMA.md, docs/DEVELOPMENT.md.
 
 Task: Milestone 1A — create a compiling Rust workspace and the engine contract
@@ -89,7 +89,7 @@ Before editing, run `pwd` and `head -5 README.md`. The README must say
 "Sirius OS Audio". If it says "Sober Shader Manager" or anything else, stop and
 report "wrong workspace" without creating or changing files.
 
-Read README.md, AGENTS.md, docs/SPEC.md, docs/PROTOCOL.md, docs/SCHEMA.md,
+Read README.md, docs/SPEC.md, docs/PROTOCOL.md, docs/SCHEMA.md,
 docs/DEVELOPMENT.md.
 
 Milestone 1A: bootstrap the Rust workspace only. No scan, playback, queue
@@ -145,7 +145,7 @@ this wrapper:
 Create exactly one plan. Then spawn exactly one subagent with role reasoning
 and max_turns 40, with this task:
 
-"Bootstrap Sirius OS Audio in the current repo. Read README.md, AGENTS.md and
+"Bootstrap Sirius OS Audio in the current repo. Read README.md and
 the docs/ contracts. Create only the Rust workspace: crates/protocol with serde
 JSON-RPC types and tests; crates/engine with paths, rusqlite bundled migrations
 for every table/index/view in docs/SCHEMA.md, open/migrate/schema-version tests,
