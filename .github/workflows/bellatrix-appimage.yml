@@ -8,7 +8,7 @@ on:
       - 'crates/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - '.github/workflows/rigel-appimage.yml'
+      - '.github/workflows/bellatrix-appimage.yml'
 permissions:
   contents: write
 jobs:
@@ -38,9 +38,9 @@ jobs:
         with:
           tag_name: latest
           files: |
-            dist/Bellatrix-*.AppImage
-            dist/Bellatrix-*.AppImage.zsync
-            dist/Bellatrix-*.AppImage.sha256
+            sirius-os-audio/dist/Bellatrix-*.AppImage
+            sirius-os-audio/dist/Bellatrix-*.AppImage.zsync
+            sirius-os-audio/dist/Bellatrix-*.AppImage.sha256
           overwrite_files: true
       - name: Prune older Bellatrix assets
         env:

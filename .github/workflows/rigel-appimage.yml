@@ -38,9 +38,9 @@ jobs:
         with:
           tag_name: latest
           files: |
-            dist/Rigel-*.AppImage
-            dist/Rigel-*.AppImage.zsync
-            dist/Rigel-*.AppImage.sha256
+            sirius-os-audio/dist/Rigel-*.AppImage
+            sirius-os-audio/dist/Rigel-*.AppImage.zsync
+            sirius-os-audio/dist/Rigel-*.AppImage.sha256
           overwrite_files: true
       - name: Prune older Rigel assets
         env:
