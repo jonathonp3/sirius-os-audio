@@ -23,9 +23,7 @@ use sirius_audio_protocol::library::{
 };
 use sirius_audio_protocol::methods::{ScanStatusResult, Track};
 
-pub const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "flac", "mp3", "ogg", "opus", "webm", "wav", "m4a", "m4v", "mp4", "aac",
-];
+pub const SUPPORTED_EXTENSIONS: &[&str] = sirius_media::AUDIO_EXTENSIONS;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LibraryRoot {

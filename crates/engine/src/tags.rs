@@ -3,12 +3,10 @@
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 
-use lofty::config::WriteOptions;
-use lofty::file::TaggedFileExt;
-use lofty::picture::{MimeType, Picture, PictureType};
-use lofty::tag::{ItemKey, Tag, TagExt};
+use lofty::picture::MimeType;
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
+use sirius_media::{CoverEdit, TagEdit};
 
 use crate::error::{EngineError, Result};
 use crate::library;
@@ -34,86 +32,32 @@ fn fail(track_id: i64, code: &str, message: impl Into<String>) -> TagFailure {
     }
 }
 
-fn check_text(value: &str, name: &str, max: usize) -> std::result::Result<(), TagFailure> {
-    if value.chars().any(|character| character.is_control()) {
-        return Err(fail(
-            0,
-            "invalid_tag",
-            format!("{name} contains control characters"),
-        ));
-    }
-    if value.chars().count() > max {
-        return Err(fail(
-            0,
-            "invalid_tag",
-            format!("{name} is longer than {max} characters"),
-        ));
-    }
-    Ok(())
-}
-
-fn validate_fields(fields: &TagFields) -> std::result::Result<(), TagFailure> {
-    for (name, value, max) in [
-        ("title", &fields.title, 1024),
-        ("artist", &fields.artist, 1024),
-        ("album", &fields.album, 1024),
-        ("album_artist", &fields.album_artist, 1024),
-        ("genre", &fields.genre, 256),
-    ] {
-        if let Some(Some(value)) = value {
-            if value.is_empty() {
-                return Err(fail(
-                    0,
-                    "invalid_tag",
-                    format!("{name} cannot be empty; use null to clear"),
-                ));
-            }
-            check_text(value, name, max)?;
+fn tag_edit(fields: &TagFields) -> std::result::Result<TagEdit, TagFailure> {
+    let number = |value: Option<Option<i64>>, name: &str| {
+        match value {
+            None => Ok(None),
+            Some(None) => Ok(Some(None)),
+            Some(Some(value)) if (0..=9999).contains(&value) => Ok(Some(Some(value as u32))),
+            Some(Some(_)) => Err(fail(
+                0,
+                "invalid_tag",
+                format!("{name} must be 0–9999"),
+            )),
         }
-    }
-    for (name, value) in [
-        ("track_no", fields.track_no),
-        ("disc_no", fields.disc_no),
-        ("year", fields.year),
-    ] {
-        if let Some(Some(value)) = value {
-            if !(0..=9999).contains(&value) {
-                return Err(fail(0, "invalid_tag", format!("{name} must be 0–9999")));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn set_text(tag: &mut Tag, key: ItemKey, value: &Option<Option<String>>) {
-    match value {
-        None => {}
-        Some(None) => tag.remove_key(&key),
-        Some(Some(value)) => {
-            tag.insert_text(key, value.clone());
-        }
-    }
-}
-
-fn set_number(tag: &mut Tag, key: ItemKey, value: Option<Option<i64>>) {
-    match value {
-        None => {}
-        Some(None) => tag.remove_key(&key),
-        Some(Some(value)) => {
-            tag.insert_text(key, value.to_string());
-        }
-    }
-}
-
-fn apply_fields(tag: &mut Tag, fields: &TagFields) {
-    set_text(tag, ItemKey::TrackTitle, &fields.title);
-    set_text(tag, ItemKey::TrackArtist, &fields.artist);
-    set_text(tag, ItemKey::AlbumTitle, &fields.album);
-    set_text(tag, ItemKey::AlbumArtist, &fields.album_artist);
-    set_text(tag, ItemKey::Genre, &fields.genre);
-    set_number(tag, ItemKey::TrackNumber, fields.track_no);
-    set_number(tag, ItemKey::DiscNumber, fields.disc_no);
-    set_number(tag, ItemKey::Year, fields.year);
+    };
+    let edit = TagEdit {
+        title: fields.title.clone(),
+        artist: fields.artist.clone(),
+        album: fields.album.clone(),
+        album_artist: fields.album_artist.clone(),
+        track_no: number(fields.track_no, "track_no")?,
+        disc_no: number(fields.disc_no, "disc_no")?,
+        year: number(fields.year, "year")?,
+        genre: fields.genre.clone(),
+    };
+    edit.validate()
+        .map_err(|error| fail(0, error.code, error.message))?;
+    Ok(edit)
 }
 
 fn image_mime(bytes: &[u8]) -> Option<(MimeType, &'static str)> {
@@ -124,85 +68,6 @@ fn image_mime(bytes: &[u8]) -> Option<(MimeType, &'static str)> {
     } else {
         None
     }
-}
-
-fn apply_cover(
-    tag: &mut Tag,
-    cover: Option<&Cover>,
-    art_dir: Option<&Path>,
-) -> std::result::Result<Option<String>, TagFailure> {
-    let Some(cover) = cover else { return Ok(None) };
-    match cover.action.as_str() {
-        "keep" => Ok(None),
-        "remove" => {
-            tag.remove_picture_type(PictureType::CoverFront);
-            Ok(Some(String::new()))
-        }
-        "set" => {
-            let path = cover
-                .path
-                .as_deref()
-                .ok_or_else(|| fail(0, "invalid_tag", "cover.path is required"))?;
-            let bytes =
-                fs::read(path).map_err(|error| fail(0, "not_found", format!("cover: {error}")))?;
-            if bytes.len() > MAX_ART {
-                return Err(fail(0, "image_too_large", "cover is larger than 20 MB"));
-            }
-            let (mime, extension) = image_mime(&bytes)
-                .ok_or_else(|| fail(0, "invalid_tag", "cover must be JPEG or PNG"))?;
-            tag.remove_picture_type(PictureType::CoverFront);
-            tag.push_picture(Picture::new_unchecked(
-                PictureType::CoverFront,
-                Some(mime),
-                None,
-                bytes.clone(),
-            ));
-            let hash: String = Sha256::digest(&bytes)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            if let Some(dir) = art_dir {
-                fs::create_dir_all(dir).ok();
-                let target = dir.join(format!("{hash}.{extension}"));
-                if !target.exists() {
-                    fs::write(target, &bytes).ok();
-                }
-            }
-            Ok(Some(hash))
-        }
-        other => Err(fail(
-            0,
-            "invalid_tag",
-            format!("invalid cover action `{other}`"),
-        )),
-    }
-}
-
-fn verify(path: &Path, fields: &TagFields) -> std::result::Result<(), TagFailure> {
-    let tagged =
-        lofty::read_from_path(path).map_err(|error| fail(0, "verify_failed", error.to_string()))?;
-    let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
-    let check = |key: ItemKey, expected: &Option<Option<String>>| {
-        let actual = tag
-            .and_then(|tag| tag.get_string(&key))
-            .map(ToString::to_string);
-        if let Some(Some(expected)) = expected {
-            if actual.as_deref() != Some(expected.as_str()) {
-                return Err(fail(
-                    0,
-                    "verify_failed",
-                    format!("tag {key:?} did not round-trip"),
-                ));
-            }
-        }
-        Ok(())
-    };
-    check(ItemKey::TrackTitle, &fields.title)?;
-    check(ItemKey::TrackArtist, &fields.artist)?;
-    check(ItemKey::AlbumTitle, &fields.album)?;
-    check(ItemKey::AlbumArtist, &fields.album_artist)?;
-    check(ItemKey::Genre, &fields.genre)?;
-    Ok(())
 }
 
 fn previous_json(row: &library::TrackRow) -> serde_json::Value {
@@ -241,6 +106,7 @@ fn update_one(
     conn: &Connection,
     track_id: i64,
     fields: &TagFields,
+    edit: &TagEdit,
     cover: Option<&Cover>,
     art_dir: Option<&Path>,
 ) -> std::result::Result<(), TagFailure> {
@@ -286,48 +152,43 @@ fn update_one(
     if extension == "webm" {
         return update_webm(conn, track_id, &row, &path, fields, cover, art_dir);
     }
-    let stem = path
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("track");
-    let temp = path.with_file_name(format!(
-        ".{stem}.sirius-tmp-{}.{extension}",
-        std::process::id()
-    ));
-    fs::copy(&path, &temp).map_err(|error| fail(track_id, "write_failed", error.to_string()))?;
-    fs::set_permissions(&temp, metadata.permissions())
-        .map_err(|error| fail(track_id, "write_failed", error.to_string()))?;
-    let result = (|| {
-        let tagged = lofty::read_from_path(&temp)
-            .map_err(|error| fail(track_id, "invalid_tag", error.to_string()))?;
-        let tag_type = tagged.primary_tag_type();
-        let mut tag = tagged
-            .primary_tag()
-            .cloned()
-            .unwrap_or_else(|| Tag::new(tag_type));
-        apply_fields(&mut tag, fields);
-        let art_hash = apply_cover(&mut tag, cover, art_dir)?;
-        tag.save_to_path(&temp, WriteOptions::default())
-            .map_err(|error| fail(track_id, "write_failed", error.to_string()))?;
-        verify(&temp, fields)?;
-        OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&temp)
-            .and_then(|file| file.sync_all())
-            .map_err(|error| fail(track_id, "write_failed", error.to_string()))?;
-        drop(tagged);
-        fs::rename(&temp, &path)
-            .map_err(|error| fail(track_id, "write_failed", error.to_string()))?;
-        Ok::<Option<String>, TagFailure>(art_hash)
-    })();
-    let art_hash = match result {
-        Ok(value) => value,
-        Err(error) => {
-            let _ = fs::remove_file(&temp);
-            return Err(error);
+    let (cover_edit, art_hash) = match cover.map(|cover| cover.action.as_str()) {
+        None | Some("keep") => (CoverEdit::Keep, None),
+        Some("remove") => (CoverEdit::Remove, None),
+        Some("set") => {
+            let cover_path = cover
+                .and_then(|cover| cover.path.as_deref())
+                .ok_or_else(|| fail(track_id, "invalid_tag", "cover.path is required"))?;
+            let bytes = fs::read(cover_path)
+                .map_err(|error| fail(track_id, "not_found", error.to_string()))?;
+            if bytes.len() > MAX_ART {
+                return Err(fail(track_id, "image_too_large", "cover is larger than 20 MB"));
+            }
+            let (_, extension) = image_mime(&bytes)
+                .ok_or_else(|| fail(track_id, "invalid_tag", "cover must be JPEG or PNG"))?;
+            let hash: String = Sha256::digest(&bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            if let Some(dir) = art_dir {
+                fs::create_dir_all(dir).ok();
+                let target = dir.join(format!("{hash}.{extension}"));
+                if !target.exists() {
+                    fs::write(target, &bytes).ok();
+                }
+            }
+            (CoverEdit::Set { data: bytes }, Some(hash))
+        }
+        Some(other) => {
+            return Err(fail(
+                track_id,
+                "invalid_tag",
+                format!("invalid cover action `{other}`"),
+            ));
         }
     };
+    sirius_media::write_tags(&path, edit, &cover_edit)
+        .map_err(|error| fail(track_id, error.code, error.message))?;
     let effective_art = match cover.map(|cover| cover.action.as_str()) {
         Some("remove") => None,
         Some("set") => art_hash,
@@ -471,7 +332,7 @@ pub fn update_tags(
     if params.track_ids.len() > MAX_TRACKS {
         return Err(EngineError::TooManyTracks(params.track_ids.len()));
     }
-    validate_fields(&params.fields).map_err(|failure| EngineError::TagEdit(failure.message))?;
+    let edit = tag_edit(&params.fields).map_err(|failure| EngineError::TagEdit(failure.message))?;
     let mut result = UpdateTagsResult {
         updated: Vec::new(),
         failed: Vec::new(),
@@ -486,6 +347,7 @@ pub fn update_tags(
             conn,
             *track_id,
             &params.fields,
+            &edit,
             params.cover.as_ref(),
             art_dir,
         ) {

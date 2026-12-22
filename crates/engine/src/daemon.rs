@@ -27,10 +27,10 @@ use sirius_audio_protocol::player::{
     PlayerStopResult, PlayerToggleResult, PlayerVolumeParams, PlayerVolumeResult,
 };
 use sirius_audio_protocol::playlist::{
-    PlaylistAddParams, PlaylistAddResult, PlaylistCreateParams, PlaylistCreateResult,
-    PlaylistDeleteParams, PlaylistExportParams, PlaylistExportResult, PlaylistGetParams,
-    PlaylistRemoveParams, PlaylistRemoveResult, PlaylistRenameParams, PlaylistReorderParams,
-    PlaylistReorderResult,
+    PlaylistAddParams, PlaylistAddResult, PlaylistCreateFromQueueParams, PlaylistCreateParams,
+    PlaylistCreateResult, PlaylistDeleteParams, PlaylistExportParams,
+    PlaylistExportQueueParams, PlaylistExportResult, PlaylistGetParams, PlaylistRemoveParams,
+    PlaylistRemoveResult, PlaylistRenameParams, PlaylistReorderParams, PlaylistReorderResult,
 };
 use sirius_audio_protocol::queue::{
     QueueAddParams, QueueAddResult, QueueClearParams, QueueRemoveParams, QueueRemoveResult,
@@ -687,6 +687,12 @@ fn dispatch(
                 name: created.name,
             })
         }
+        "playlist.create_from_queue" => {
+            let params: PlaylistCreateFromQueueParams = decode(params)?;
+            serde_json::to_value(
+                playlist::playlist_create_from_queue(&conn, &params.name).map_err(internal)?,
+            )
+        }
         "playlist.rename" => {
             let params: PlaylistRenameParams = decode(params)?;
             let renamed =
@@ -731,6 +737,22 @@ fn dispatch(
             let result = playlist::playlist_export(
                 &conn,
                 params.id,
+                Path::new(&params.path),
+                params.relative.unwrap_or(true),
+                params.force.unwrap_or(false),
+                params.missing.as_deref() == Some("skip"),
+            )
+            .map_err(internal)?;
+            serde_json::to_value(PlaylistExportResult {
+                path: result.path,
+                count: result.count,
+                missing: result.missing,
+            })
+        }
+        "playlist.export_queue" => {
+            let params: PlaylistExportQueueParams = decode(params)?;
+            let result = playlist::playlist_export_queue(
+                &conn,
                 Path::new(&params.path),
                 params.relative.unwrap_or(true),
                 params.force.unwrap_or(false),

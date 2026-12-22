@@ -3,9 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection, OptionalExtension};
+use sirius_media::{M3uEntry, M3uError, M3uWriteOptions, write_m3u8};
 
 use crate::error::{EngineError, Result};
 use crate::library;
+use crate::queue;
 use sirius_audio_protocol::playlist::{
     PlaylistCreateResult, PlaylistEntry, PlaylistExportResult, PlaylistGetResult,
     PlaylistListResult, PlaylistSummary,
@@ -129,6 +131,22 @@ pub fn playlist_create(conn: &Connection, name: &str) -> Result<PlaylistCreateRe
         id,
         name: name.to_string(),
     })
+}
+
+pub fn playlist_create_from_queue(conn: &Connection, name: &str) -> Result<PlaylistGetResult> {
+    let queue = queue::queue_get(conn)?;
+    let track_ids: Vec<i64> = queue.items.iter().map(|item| item.track_id).collect();
+    if track_ids.is_empty() {
+        return Err(EngineError::InvalidPath("queue is empty".into()));
+    }
+    let created = playlist_create(conn, name)?;
+    match playlist_add(conn, created.id, &track_ids, None) {
+        Ok(playlist) => Ok(playlist),
+        Err(error) => {
+            let _ = playlist_delete(conn, created.id);
+            Err(error)
+        }
+    }
 }
 
 pub fn playlist_rename(conn: &Connection, id: i64, name: &str) -> Result<PlaylistCreateResult> {
@@ -279,43 +297,65 @@ pub fn playlist_export(
     skip_missing: bool,
 ) -> Result<PlaylistExportResult> {
     let playlist = build_get(conn, playlist_id)?;
-    if target.exists() && !force {
-        return Err(EngineError::ExportExists(target.display().to_string()));
-    }
-    let parent = target
-        .parent()
-        .ok_or_else(|| EngineError::InvalidPath(target.display().to_string()))?;
-    std::fs::create_dir_all(parent)?;
-    let mut missing = Vec::new();
-    let mut body = String::from("#EXTM3U\n");
-    for entry in &playlist.entries {
-        let path = Path::new(&entry.track.path);
-        if !path.is_file() {
-            missing.push(path.display().to_string());
-            if !skip_missing {
-                return Err(EngineError::MissingFiles(missing));
-            }
-            continue;
-        }
-        let display = if relative {
-            pathdiff::diff_paths(path, parent).unwrap_or_else(|| PathBuf::from(path))
-        } else {
-            PathBuf::from(path)
-        };
-        let seconds = entry.track.duration_ms.max(0) as f64 / 1000.0;
-        let artist = entry.track.artist.as_deref().unwrap_or("");
-        let title = entry.track.title.as_deref().unwrap_or("");
-        body.push_str(&format!("#EXTINF:{seconds:.0},{artist} - {title}\n"));
-        body.push_str(&display.to_string_lossy());
-        body.push('\n');
-    }
-    let tmp = target.with_extension(format!("m3u8.tmp.{}", std::process::id()));
-    std::fs::write(&tmp, body.as_bytes())?;
-    std::fs::rename(&tmp, target)?;
+    let entries: Vec<M3uEntry> = playlist
+        .entries
+        .iter()
+        .map(|entry| M3uEntry {
+            path: PathBuf::from(&entry.track.path),
+            title: entry.track.title.clone().unwrap_or_default(),
+            artist: entry.track.artist.clone(),
+            duration_ms: entry.track.duration_ms,
+        })
+        .collect();
+    export_entries(&entries, target, relative, force, skip_missing)
+}
+
+pub fn playlist_export_queue(
+    conn: &Connection,
+    target: &Path,
+    relative: bool,
+    force: bool,
+    skip_missing: bool,
+) -> Result<PlaylistExportResult> {
+    let queue = queue::queue_get(conn)?;
+    let entries: Vec<M3uEntry> = queue
+        .items
+        .iter()
+        .map(|item| M3uEntry {
+            path: PathBuf::from(&item.track.path),
+            title: item.track.title.clone().unwrap_or_default(),
+            artist: item.track.artist.clone(),
+            duration_ms: item.track.duration_ms,
+        })
+        .collect();
+    export_entries(&entries, target, relative, force, skip_missing)
+}
+
+fn export_entries(
+    entries: &[M3uEntry],
+    target: &Path,
+    relative: bool,
+    force: bool,
+    skip_missing: bool,
+) -> Result<PlaylistExportResult> {
+    let result = write_m3u8(
+        entries,
+        &M3uWriteOptions {
+            target: target.to_path_buf(),
+            relative,
+            force,
+            skip_missing,
+        },
+    )
+    .map_err(|error| match error {
+        M3uError::TargetExists(_) => EngineError::ExportExists(target.display().to_string()),
+        M3uError::MissingFiles(missing) => EngineError::MissingFiles(missing),
+        M3uError::Io(error) => EngineError::Io(error),
+    })?;
     Ok(PlaylistExportResult {
-        path: target.to_string_lossy().to_string(),
-        count: playlist.entries.len() as i64 - missing.len() as i64,
-        missing,
+        path: result.path.to_string_lossy().to_string(),
+        count: result.count as i64,
+        missing: result.missing,
     })
 }
 
@@ -386,5 +426,22 @@ mod tests {
         let result = playlist_export(&conn, created.id, &target, true, true, true).unwrap();
         assert_eq!(result.count, 0);
         assert_eq!(result.missing.len(), 1);
+    }
+
+    #[test]
+    fn saves_and_exports_the_current_queue() {
+        let (dir, conn) = setup();
+        queue::queue_add(&conn, &[1, 3], None).unwrap();
+        let playlist = playlist_create_from_queue(&conn, "Current queue").unwrap();
+        assert_eq!(playlist.entries.len(), 2);
+        assert_eq!(playlist.entries[0].track_id, 1);
+        assert_eq!(playlist.entries[1].track_id, 3);
+
+        let target = dir.path().join("queue.m3u8");
+        let export = playlist_export_queue(&conn, &target, false, true, false).unwrap();
+        assert_eq!(export.count, 2);
+        let body = std::fs::read_to_string(&target).unwrap();
+        assert!(body.contains("#EXTM3U"));
+        assert!(body.contains("#EXTINF:1,A - T1"));
     }
 }

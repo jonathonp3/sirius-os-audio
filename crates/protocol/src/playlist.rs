@@ -51,6 +51,13 @@ pub struct PlaylistCreateResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistCreateFromQueueParams {
+    pub name: String,
+}
+
+pub type PlaylistCreateFromQueueResult = PlaylistGetResult;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaylistRenameParams {
     pub id: i64,
     pub name: String,
@@ -120,3 +127,18 @@ pub struct PlaylistExportResult {
     pub count: i64,
     pub missing: Vec<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistExportQueueParams {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relative: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub force: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
+}
+
+pub type PlaylistExportQueueResult = PlaylistExportResult;

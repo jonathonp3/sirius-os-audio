@@ -23,13 +23,14 @@ use sirius_audio_protocol::player::{
     PlayerVolumeParams, PlayerVolumeResult,
 };
 use sirius_audio_protocol::playlist::{
-    PlaylistAddParams, PlaylistCreateParams, PlaylistCreateResult, PlaylistEntry,
+    PlaylistAddParams, PlaylistCreateFromQueueParams, PlaylistCreateParams,
+    PlaylistCreateResult, PlaylistEntry, PlaylistExportQueueParams, PlaylistExportResult,
     PlaylistGetParams, PlaylistGetResult, PlaylistListResult, PlaylistRemoveParams,
     PlaylistSummary,
 };
 use sirius_audio_protocol::queue::{
-    QueueAddParams, QueueAddResult, QueueGetResult, QueueItem, QueueRemoveParams,
-    QueueSetShuffleParams,
+    QueueAddParams, QueueAddResult, QueueClearParams, QueueGetResult, QueueItem,
+    QueueRemoveParams, QueueSetShuffleParams,
 };
 use sirius_audio_protocol::{EmptyParams, Event};
 
@@ -166,6 +167,10 @@ struct Ui {
     status: gtk::Label,
     volume: gtk::Scale,
     queue_count: gtk::Label,
+    queue_actions: gtk::Box,
+    queue_save: gtk::Button,
+    queue_clear: gtk::Button,
+    queue_export: gtk::Button,
     selection_label: gtk::Label,
     playlist_drop: gtk::DropDown,
     search_entry: gtk::SearchEntry,
@@ -373,9 +378,35 @@ fn build_ui(app: &adw::Application) {
     let list_header = gtk::Label::new(Some("Up next"));
     list_header.add_css_class("section-title");
     list_header.set_xalign(0.0);
+    let queue_save = gtk::Button::with_label("Save");
+    queue_save.set_tooltip_text(Some("Save the current queue as a playlist"));
+    queue_save.set_sensitive(false);
+    let queue_clear = gtk::Button::with_label("Clear");
+    queue_clear.set_tooltip_text(Some("Clear the queue and stop playback"));
+    queue_clear.set_sensitive(false);
+    let queue_export = gtk::Button::with_label("Export playlist…");
+    queue_export.set_sensitive(false);
+    let queue_export_content = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    queue_export_content.set_margin_top(6);
+    queue_export_content.set_margin_bottom(6);
+    queue_export_content.set_margin_start(6);
+    queue_export_content.set_margin_end(6);
+    queue_export_content.append(&queue_export);
+    let queue_export_popover = gtk::Popover::new();
+    queue_export_popover.set_child(Some(&queue_export_content));
+    let queue_menu = gtk::MenuButton::new();
+    queue_menu.set_icon_name("open-menu-symbolic");
+    queue_menu.set_tooltip_text(Some("More queue actions"));
+    queue_menu.set_popover(Some(&queue_export_popover));
+    let queue_actions = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    queue_actions.set_visible(false);
+    queue_actions.append(&queue_save);
+    queue_actions.append(&queue_clear);
+    queue_actions.append(&queue_menu);
     let queue_header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     queue_header.append(&list_header);
     queue_header.append(&queue_count);
+    queue_header.append(&queue_actions);
     queue_header.set_hexpand(true);
     let search_entry = gtk::SearchEntry::new();
     search_entry.set_placeholder_text(Some("Search library"));
@@ -453,10 +484,10 @@ fn build_ui(app: &adw::Application) {
         let horizontal = if compact {
             width - 32
         } else {
-            500
+            360
         };
         let vertical = height - 250;
-        let art_size = horizontal.min(vertical).clamp(140, 500);
+        let art_size = horizontal.min(vertical).clamp(140, 360);
         responsive_art.set_size_request(art_size, art_size);
         ControlFlow::Continue
     });
@@ -491,6 +522,10 @@ fn build_ui(app: &adw::Application) {
         status: status.clone(),
         volume: volume.clone(),
         queue_count: queue_count.clone(),
+        queue_actions: queue_actions.clone(),
+        queue_save: queue_save.clone(),
+        queue_clear: queue_clear.clone(),
+        queue_export: queue_export.clone(),
         selection_label: selection_label.clone(),
         playlist_drop: playlist_drop.clone(),
         search_entry: search_entry.clone(),
@@ -498,6 +533,7 @@ fn build_ui(app: &adw::Application) {
 
     wire_controls(&ui, &state);
     wire_events(&ui, &state, window.clone());
+    wire_queue_actions(&ui, &state, &queue_export_popover);
     refresh(&ui, &state);
 
     let button_state = state.clone();
@@ -1247,6 +1283,149 @@ fn wire_controls(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         });
 }
 
+fn wire_queue_actions(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, popover: &gtk::Popover) {
+    let u = ui.clone();
+    let s = state.clone();
+    ui.queue_save
+        .connect_clicked(move |_| prompt_save_queue(&u, &s));
+    let u = ui.clone();
+    let s = state.clone();
+    ui.queue_clear.connect_clicked(move |_| {
+        let client = s.borrow().client.clone();
+        let _: Result<serde_json::Value, _> =
+            client.call("queue.clear", &QueueClearParams {});
+        let _: Result<serde_json::Value, _> = client.call("player.stop", &EmptyParams {});
+        set_status(&u, "Queue cleared");
+        refresh(&u, &s);
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    let close_popover = popover.clone();
+    ui.queue_export.connect_clicked(move |_| {
+        close_popover.popdown();
+        export_queue(&u, &s);
+    });
+}
+
+fn prompt_save_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    if state.borrow().queue.is_empty() {
+        set_status(ui, "Queue is empty");
+        return;
+    }
+    let dialog_window = gtk::Window::builder()
+        .title("Save queue as playlist")
+        .modal(true)
+        .default_width(380)
+        .build();
+    if let Some(parent) = ui
+        .queue_list
+        .root()
+        .and_then(|root| root.downcast::<gtk::Window>().ok())
+    {
+        dialog_window.set_transient_for(Some(&parent));
+    }
+    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    box_.set_margin_top(16);
+    box_.set_margin_bottom(16);
+    box_.set_margin_start(16);
+    box_.set_margin_end(16);
+    let label = gtk::Label::new(Some("Playlist name"));
+    label.set_xalign(0.0);
+    let entry = gtk::Entry::new();
+    entry.set_placeholder_text(Some("Playlist name"));
+    entry.set_activates_default(true);
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    buttons.set_halign(gtk::Align::End);
+    let cancel = gtk::Button::with_label("Cancel");
+    let save = gtk::Button::with_label("Save");
+    save.add_css_class("suggested-action");
+    buttons.append(&cancel);
+    buttons.append(&save);
+    box_.append(&label);
+    box_.append(&entry);
+    box_.append(&buttons);
+    dialog_window.set_child(Some(&box_));
+    dialog_window.set_default_widget(Some(&save));
+    let close_dialog = dialog_window.clone();
+    cancel.connect_clicked(move |_| close_dialog.close());
+    let save_ui = ui.clone();
+    let save_state = state.clone();
+    let save_entry = entry.clone();
+    let save_dialog = dialog_window.clone();
+    save.connect_clicked(move |_| {
+        let name = save_entry.text().to_string();
+        if name.trim().is_empty() {
+            set_status(&save_ui, "Enter a playlist name");
+            return;
+        }
+        let client = save_state.borrow().client.clone();
+        match client.call::<PlaylistGetResult>(
+            "playlist.create_from_queue",
+            &PlaylistCreateFromQueueParams { name },
+        ) {
+            Ok(playlist) => {
+                set_status(
+                    &save_ui,
+                    &format!(
+                        "Saved playlist “{}” ({} track(s))",
+                        playlist.name,
+                        playlist.entries.len()
+                    ),
+                );
+                save_dialog.close();
+                refresh(&save_ui, &save_state);
+            }
+            Err(error) => set_status(&save_ui, &format!("Save playlist failed: {error}")),
+        }
+    });
+    dialog_window.present();
+}
+
+fn export_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    if state.borrow().queue.is_empty() {
+        set_status(ui, "Queue is empty");
+        return;
+    }
+    let dialog = gtk::FileDialog::new();
+    dialog.set_title("Export queue as M3U8");
+    dialog.set_initial_name(Some("playlist.m3u8"));
+    let parent = ui
+        .queue_list
+        .root()
+        .and_then(|root| root.downcast::<gtk::Window>().ok());
+    let ui = ui.clone();
+    let state = state.clone();
+    dialog.save(parent.as_ref(), gtk::gio::Cancellable::NONE, move |result| {
+        let Ok(file) = result else { return };
+        let Some(path) = file.path() else { return };
+        let client = state.borrow().client.clone();
+        match client.call::<PlaylistExportResult>(
+            "playlist.export_queue",
+            &PlaylistExportQueueParams {
+                path: path.to_string_lossy().to_string(),
+                format: Some("m3u8".into()),
+                relative: Some(true),
+                force: Some(true),
+                missing: Some("skip".into()),
+            },
+        ) {
+            Ok(result) if result.missing.is_empty() => set_status(
+                &ui,
+                &format!("Exported {} track(s)", result.count),
+            ),
+            Ok(result) => set_status(
+                &ui,
+                &format!(
+                    "Exported {} track(s); {} missing",
+                    result.count,
+                    result.missing.len()
+                ),
+            ),
+            Err(error) => set_status(&ui, &format!("Export failed: {error}")),
+        }
+    });
+}
+
 fn wire_events(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, window: adw::ApplicationWindow) {
     let (sender, receiver) = async_channel::unbounded::<Event>();
     let client = state.borrow().client.clone();
@@ -1445,6 +1624,17 @@ fn play_track(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_id: i64) {
 
 fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let current_view = row_view(&state.borrow());
+    let (queue_len, is_queue_view) = {
+        let state = state.borrow();
+        (
+            state.queue.len(),
+            !state.show_playlists && !(state.show_library || state.queue.is_empty()),
+        )
+    };
+    ui.queue_actions.set_visible(is_queue_view);
+    ui.queue_save.set_sensitive(queue_len > 0);
+    ui.queue_clear.set_sensitive(queue_len > 0);
+    ui.queue_export.set_sensitive(queue_len > 0);
     {
         let mut st = state.borrow_mut();
         if st.selection_row_view != Some(current_view) || st.show_playlists {

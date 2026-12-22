@@ -177,7 +177,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "bellatrix"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "glib",
  "gtk4",
@@ -1743,7 +1743,7 @@ dependencies = [
 
 [[package]]
 name = "rigel"
-version = "0.1.46"
+version = "0.1.47"
 dependencies = [
  "async-channel",
  "glib",
@@ -1983,7 +1983,6 @@ dependencies = [
  "image",
  "lofty",
  "opus-pure",
- "pathdiff",
  "rodio",
  "rusqlite",
  "rustfft",
@@ -1991,6 +1990,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sirius-audio-protocol",
+ "sirius-media",
  "symphonia",
  "tempfile",
  "thiserror",
@@ -2017,6 +2017,15 @@ name = "sirius-audio-tray"
 version = "0.1.0"
 dependencies = [
  "ksni",
+]
+
+[[package]]
+name = "sirius-media"
+version = "0.1.0"
+dependencies = [
+ "lofty",
+ "pathdiff",
+ "thiserror",
 ]
 
 [[package]]

@@ -1,5 +1,6 @@
 name: Rigel AppImage
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
@@ -13,8 +14,17 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: sirius-os-audio
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: sirius-os-audio
+      - uses: actions/checkout@v4
+        with:
+          repository: jonathonp3/sirius-os-media
+          path: sirius-os-media
       - name: Install build dependencies
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libasound2-dev pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev zsync
       - uses: dtolnay/rust-toolchain@stable

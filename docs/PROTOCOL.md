@@ -138,12 +138,14 @@ the lifetime of the queue entry, so duplicate tracks remain distinguishable.
 | `playlist.list` | `{}` | `{playlists:[{id,name,count,updated_at}]}` |
 | `playlist.get` | `{id}` | `{id,name,entries:[{entry_id,position,track_id,track}]}` |
 | `playlist.create` | `{name}` | `{id,name}` |
+| `playlist.create_from_queue` | `{name}` | `{id,name,entries:[...]}` |
 | `playlist.rename` | `{id,name}` | `{id,name}` |
 | `playlist.delete` | `{id}` | `{ok}` |
 | `playlist.add` | `{id,track_ids:[...],position?}` | `{entries:[...]}` |
 | `playlist.remove` | `{id,entry_ids:[...]}` | `{entries:[...]}` |
 | `playlist.reorder` | `{id,entry_ids:[...]}` | `{entries:[...]}` |
 | `playlist.export` | `{id,path,format?,relative?,force?,missing?}` | `{path,count,missing:[...]}` |
+| `playlist.export_queue` | `{path,format?,relative?,force?,missing?}` | `{path,count,missing:[...]}` |
 
 Playlist rules:
 
