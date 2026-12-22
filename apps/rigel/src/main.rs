@@ -386,12 +386,14 @@ fn build_ui(app: &adw::Application) {
     queue_clear.set_sensitive(false);
     let queue_export = gtk::Button::with_label("Export playlist…");
     queue_export.set_sensitive(false);
+    let queue_library = gtk::Button::with_label("Open in Library");
     let queue_export_content = gtk::Box::new(gtk::Orientation::Vertical, 4);
     queue_export_content.set_margin_top(6);
     queue_export_content.set_margin_bottom(6);
     queue_export_content.set_margin_start(6);
     queue_export_content.set_margin_end(6);
     queue_export_content.append(&queue_export);
+    queue_export_content.append(&queue_library);
     let queue_export_popover = gtk::Popover::new();
     queue_export_popover.set_child(Some(&queue_export_content));
     let queue_menu = gtk::MenuButton::new();
@@ -533,7 +535,7 @@ fn build_ui(app: &adw::Application) {
 
     wire_controls(&ui, &state);
     wire_events(&ui, &state, window.clone());
-    wire_queue_actions(&ui, &state, &queue_export_popover);
+    wire_queue_actions(&ui, &state, &queue_export_popover, &queue_library);
     refresh(&ui, &state);
 
     let button_state = state.clone();
@@ -1283,7 +1285,12 @@ fn wire_controls(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         });
 }
 
-fn wire_queue_actions(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, popover: &gtk::Popover) {
+fn wire_queue_actions(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    popover: &gtk::Popover,
+    open_library: &gtk::Button,
+) {
     let u = ui.clone();
     let s = state.clone();
     ui.queue_save
@@ -1304,6 +1311,21 @@ fn wire_queue_actions(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, popover: &gtk::Po
     ui.queue_export.connect_clicked(move |_| {
         close_popover.popdown();
         export_queue(&u, &s);
+    });
+    let u = ui.clone();
+    let s = state.clone();
+    let close_popover = popover.clone();
+    open_library.connect_clicked(move |_| {
+        close_popover.popdown();
+        {
+            let mut state = s.borrow_mut();
+            state.show_library = true;
+            state.show_playlists = false;
+            state.playlist_name = None;
+            state.playlist_id = None;
+            state.playlist_entries.clear();
+        }
+        render_list(&u, &s);
     });
 }
 

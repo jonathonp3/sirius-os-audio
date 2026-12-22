@@ -1743,7 +1743,7 @@ dependencies = [
 
 [[package]]
 name = "rigel"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "async-channel",
  "glib",
