@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.49" date="2026-12-27">
+      <description><p>Modernize the GNOME interface with icon-only header, transport and queue controls, a native About window, and native settings and dialog chrome.</p></description>
+    </release>
     <release version="0.1.48" date="2026-12-22">
       <description><p>Add Open in Library to the queue overflow menu so Rigel's queue actions match Pictor's.</p></description>
     </release>

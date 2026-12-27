@@ -18,6 +18,9 @@
     <category>Music</category>
   </categories>
   <releases>
+    <release version="0.2.18" date="2026-12-27">
+      <description><p>Modernize the GNOME interface with icon-based sidebar, library, playlist and queue controls, a native About window, and native dialogs and settings chrome.</p></description>
+    </release>
     <release version="0.2.17" date="2026-12-22">
       <description><p>Use the shared sirius media library for media detection, M3U8 export, and tag writing.</p></description>
     </release>

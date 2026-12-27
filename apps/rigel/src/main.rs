@@ -34,7 +34,6 @@ use sirius_audio_protocol::queue::{
 };
 use sirius_audio_protocol::{EmptyParams, Event};
 
-const ABOUT_ICON: &[u8] = include_bytes!("../packaging/org.siriusos.Rigel.png");
 const WINDOW_PERCENTAGES: [u32; 5] = [80, 90, 100, 110, 120];
 
 thread_local! {
@@ -42,66 +41,43 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
-fn about_logo() -> Option<gtk::gdk::MemoryTexture> {
-    let rgba = image::load_from_memory(ABOUT_ICON).ok()?.to_rgba8();
-    let (width, height) = rgba.dimensions();
-    let bytes = gtk::glib::Bytes::from_owned(rgba.into_raw());
-    Some(gtk::gdk::MemoryTexture::new(
-        width as i32,
-        height as i32,
-        gtk::gdk::MemoryFormat::R8g8b8a8,
-        &bytes,
-        width as usize * 4,
-    ))
+fn show_about(parent: &impl IsA<gtk::Window>, app_name: &str, app_icon: &str, comments: &str) {
+    let about = adw::AboutWindow::builder()
+        .application_name(app_name)
+        .application_icon(app_icon)
+        .version(env!("CARGO_PKG_VERSION"))
+        .comments(comments)
+        .website("https://github.com/jonathonp3/sirius-os-audio")
+        .license_type(gtk::License::MitX11)
+        .build();
+    about.set_transient_for(Some(parent));
+    about.set_modal(true);
+    about.present();
 }
 
-fn show_about(parent: &gtk::Window, app_name: &str, comments: &str) {
-    let window = gtk::Window::builder()
-        .title(format!("About {app_name}"))
+fn dialog_window(
+    parent: &impl IsA<gtk::Window>,
+    title: &str,
+    width: i32,
+    height: i32,
+    modal: bool,
+) -> (adw::Window, gtk::Box) {
+    let window = adw::Window::builder()
+        .title(title)
         .transient_for(parent)
-        .modal(true)
-        .resizable(false)
-        .default_width(380)
+        .modal(modal)
+        .default_width(width)
+        .default_height(height)
         .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    content.set_margin_top(24);
-    content.set_margin_bottom(24);
-    content.set_margin_start(24);
-    content.set_margin_end(24);
-    content.set_halign(gtk::Align::Center);
-    if let Some(logo) = about_logo() {
-        let picture = gtk::Picture::new();
-        picture.set_paintable(Some(&logo));
-        picture.set_content_fit(gtk::ContentFit::Contain);
-        picture.set_size_request(128, 128);
-        picture.set_halign(gtk::Align::Center);
-        content.append(&picture);
-    }
-    let title = gtk::Label::new(Some(app_name));
-    title.add_css_class("title-1");
-    content.append(&title);
-    let version = gtk::Label::new(Some(&format!("Version {}", env!("CARGO_PKG_VERSION"))));
-    version.add_css_class("dim-label");
-    content.append(&version);
-    let description = gtk::Label::new(Some(comments));
-    description.set_wrap(true);
-    description.set_justify(gtk::Justification::Center);
-    content.append(&description);
-    let website = gtk::LinkButton::with_label(
-        "https://github.com/jonathonp3/sirius-os-audio",
-        "Project website",
-    );
-    content.append(&website);
-    let license = gtk::Label::new(Some("MIT License"));
-    license.add_css_class("dim-label");
-    content.append(&license);
-    let close = gtk::Button::with_label("Close");
-    close.set_halign(gtk::Align::Center);
-    let close_window = window.clone();
-    close.connect_clicked(move |_| close_window.close());
-    content.append(&close);
-    window.set_child(Some(&content));
-    window.present();
+    window.set_destroy_with_parent(true);
+    let header = adw::HeaderBar::new();
+    header.set_title_widget(Some(&adw::WindowTitle::new(title, "")));
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(&content));
+    window.set_content(Some(&toolbar));
+    (window, content)
 }
 
 type MenuAction = (String, bool, Box<dyn Fn()>);
@@ -340,7 +316,11 @@ fn build_ui(app: &adw::Application) {
     controls.append(&prev);
     controls.append(&play_button);
     controls.append(&next);
-    let shuffle_button = gtk::ToggleButton::with_label("Shuffle");
+    let shuffle_button = gtk::ToggleButton::builder()
+        .icon_name("media-playlist-shuffle-symbolic")
+        .tooltip_text("Shuffle playback")
+        .build();
+    shuffle_button.add_css_class("transport");
     controls.append(&shuffle_button);
 
     let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.01);
@@ -378,10 +358,12 @@ fn build_ui(app: &adw::Application) {
     let list_header = gtk::Label::new(Some("Up next"));
     list_header.add_css_class("section-title");
     list_header.set_xalign(0.0);
-    let queue_save = gtk::Button::with_label("Save");
+    let queue_save = gtk::Button::from_icon_name("document-save-symbolic");
+    queue_save.add_css_class("flat");
     queue_save.set_tooltip_text(Some("Save the current queue as a playlist"));
     queue_save.set_sensitive(false);
-    let queue_clear = gtk::Button::with_label("Clear");
+    let queue_clear = gtk::Button::from_icon_name("edit-clear-all-symbolic");
+    queue_clear.add_css_class("flat");
     queue_clear.set_tooltip_text(Some("Clear the queue and stop playback"));
     queue_clear.set_sensitive(false);
     let queue_export = gtk::Button::with_label("Export playlist…");
@@ -461,9 +443,9 @@ fn build_ui(app: &adw::Application) {
     let header = adw::HeaderBar::new();
     let title_widget = adw::WindowTitle::new("Rigel", "Sirius Audio");
     header.set_title_widget(Some(&title_widget));
-    let library_button = gtk::Button::with_label("Library");
+    let library_button = gtk::Button::from_icon_name("folder-music-symbolic");
     library_button.set_tooltip_text(Some("Library"));
-    let settings_button = gtk::Button::with_label("Settings");
+    let settings_button = gtk::Button::from_icon_name("emblem-system-symbolic");
     settings_button.set_tooltip_text(Some("Settings"));
     header.pack_start(&library_button);
     header.pack_end(&settings_button);
@@ -721,13 +703,8 @@ fn install_css() {
 }
 
 fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui: &Rc<Ui>) {
-    let window = gtk::Window::builder()
-        .title("Rigel settings")
-        .transient_for(parent)
-        .default_width(560)
-        .default_height(620)
-        .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    let (window, content) = dialog_window(parent, "Rigel settings", 560, 620, false);
+    content.set_spacing(12);
     content.set_margin_top(18);
     content.set_margin_bottom(18);
     content.set_margin_start(18);
@@ -1096,11 +1073,10 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
     let about_button = gtk::Button::with_label("About Rigel");
     let about_parent = window.clone();
     about_button.connect_clicked(move |_| {
-        show_about(&about_parent, "Rigel", "Sirius OS audio player");
+        show_about(&about_parent, "Rigel", "org.siriusos.Rigel", "Sirius OS audio player");
     });
     content.append(&about_button);
     content.append(&status);
-    window.set_child(Some(&content));
     window.present();
 }
 
@@ -1334,49 +1310,43 @@ fn prompt_save_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         set_status(ui, "Queue is empty");
         return;
     }
-    let dialog_window = gtk::Window::builder()
-        .title("Save queue as playlist")
-        .modal(true)
-        .default_width(380)
-        .build();
-    if let Some(parent) = ui
+    let parent = ui
         .queue_list
         .root()
-        .and_then(|root| root.downcast::<gtk::Window>().ok())
-    {
-        dialog_window.set_transient_for(Some(&parent));
-    }
-    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    box_.set_margin_top(16);
-    box_.set_margin_bottom(16);
-    box_.set_margin_start(16);
-    box_.set_margin_end(16);
-    let label = gtk::Label::new(Some("Playlist name"));
-    label.set_xalign(0.0);
+        .and_then(|root| root.downcast::<gtk::Window>().ok());
+    let dialog = adw::MessageDialog::new(
+        parent.as_ref(),
+        Some("Save queue as playlist"),
+        Some("Enter a name for the new playlist."),
+    );
+    dialog.set_modal(true);
     let entry = gtk::Entry::new();
     entry.set_placeholder_text(Some("Playlist name"));
     entry.set_activates_default(true);
-    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    buttons.set_halign(gtk::Align::End);
-    let cancel = gtk::Button::with_label("Cancel");
-    let save = gtk::Button::with_label("Save");
-    save.add_css_class("suggested-action");
-    buttons.append(&cancel);
-    buttons.append(&save);
-    box_.append(&label);
-    box_.append(&entry);
-    box_.append(&buttons);
-    dialog_window.set_child(Some(&box_));
-    dialog_window.set_default_widget(Some(&save));
-    let close_dialog = dialog_window.clone();
-    cancel.connect_clicked(move |_| close_dialog.close());
+    dialog.set_extra_child(Some(&entry));
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("save", "Save");
+    dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("save"));
+    dialog.set_close_response("cancel");
+    dialog.set_response_enabled("save", false);
+    let changed_dialog = dialog.clone();
+    let changed_entry = entry.clone();
+    entry.connect_changed(move |_| {
+        changed_dialog.set_response_enabled(
+            "save",
+            !changed_entry.text().trim().is_empty(),
+        );
+    });
     let save_ui = ui.clone();
     let save_state = state.clone();
     let save_entry = entry.clone();
-    let save_dialog = dialog_window.clone();
-    save.connect_clicked(move |_| {
-        let name = save_entry.text().to_string();
-        if name.trim().is_empty() {
+    dialog.connect_response(None, move |_, response| {
+        if response != "save" {
+            return;
+        }
+        let name = save_entry.text().trim().to_string();
+        if name.is_empty() {
             set_status(&save_ui, "Enter a playlist name");
             return;
         }
@@ -1394,13 +1364,12 @@ fn prompt_save_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
                         playlist.entries.len()
                     ),
                 );
-                save_dialog.close();
                 refresh(&save_ui, &save_state);
             }
             Err(error) => set_status(&save_ui, &format!("Save playlist failed: {error}")),
         }
     });
-    dialog_window.present();
+    dialog.present();
 }
 
 fn export_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
@@ -2242,22 +2211,12 @@ fn add_tracks_to_playlist(
 }
 
 fn show_add_to_playlist_picker(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_ids: Vec<i64>) {
-    let window = gtk::Window::builder()
-        .title("Add to Playlist")
-        .transient_for(&ui.window)
-        .modal(true)
-        .default_width(360)
-        .default_height(420)
-        .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let (window, content) = dialog_window(&ui.window, "Add to Playlist", 360, 420, true);
+    content.set_spacing(8);
     content.set_margin_top(16);
     content.set_margin_bottom(16);
     content.set_margin_start(16);
     content.set_margin_end(16);
-    let heading = gtk::Label::new(Some("Add to Playlist"));
-    heading.set_xalign(0.0);
-    heading.add_css_class("section-title");
-    content.append(&heading);
     let subtitle = gtk::Label::new(Some(&format!(
         "Choose a playlist for {} selected track(s)",
         track_ids.len()
@@ -2293,7 +2252,6 @@ fn show_add_to_playlist_picker(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_id
     scroll.set_vexpand(true);
     scroll.set_child(Some(&list));
     content.append(&scroll);
-    window.set_child(Some(&content));
     window.present();
 }
 
@@ -2852,14 +2810,8 @@ fn open_tag_editor_for_ids(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, ids: Vec<i64
         "Genre",
     ];
 
-    let dialog = gtk::Window::builder()
-        .title("Edit tags")
-        .transient_for(&ui.window)
-        .modal(true)
-        .default_width(560)
-        .default_height(560)
-        .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    let (dialog, content) = dialog_window(&ui.window, "Edit tags", 560, 560, true);
+    content.set_spacing(10);
     content.set_margin_top(18);
     content.set_margin_bottom(18);
     content.set_margin_start(18);
@@ -2917,7 +2869,6 @@ fn open_tag_editor_for_ids(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, ids: Vec<i64
     buttons.append(&cancel);
     buttons.append(&apply);
     content.append(&buttons);
-    dialog.set_child(Some(&content));
     dialog.set_default_widget(Some(&apply));
     let d = dialog.clone();
     cancel.connect_clicked(move |_| d.close());

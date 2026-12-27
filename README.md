@@ -22,7 +22,7 @@ both automatically.
 
 **Status:** working desktop release (Rigel 0.1.x, Bellatrix 0.2.x) under active daily-use testing.
 
-**Download:** [Rigel 0.1.48 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Rigel-0.1.48.AppImage) · [Bellatrix 0.2.17 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Bellatrix-0.2.17.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest)
+**Download:** [Rigel 0.1.49 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Rigel-0.1.49.AppImage) · [Bellatrix 0.2.18 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Bellatrix-0.2.18.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest)
 
 ## Features
 
@@ -36,6 +36,7 @@ both automatically.
 - Shared media detection, M3U8, and tag-writing code via the sibling `sirius-os-media` crate
 - Grouped, theme-aware right-click track menus in Rigel and Bellatrix: Add to Queue, Add to Playlist, browse Genre/Artist/Album, cut, copy, paste, remove, and Properties
 - Matching multi-selection in the library and playlists
+- GNOME-native icon-only header, transport, sidebar and action controls with native dialogs and About windows
 - Optional Bellatrix checkbox mode, hidden by default and enabled from the sidebar
 - Window-size percentage settings in Bellatrix and Rigel, 80–120% with 100% default
 - Drag playlist entries to reorder them
@@ -62,8 +63,8 @@ https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest
 You need both files if you want both apps:
 
 ```text
-Rigel-0.1.48.AppImage
-Bellatrix-0.2.17.AppImage
+Rigel-0.1.49.AppImage
+Bellatrix-0.2.18.AppImage
 ```
 
 The same download → verify → run pattern works for either app, just like
@@ -83,8 +84,8 @@ files from the latest release. Put them in `~/Applications`.
 
 ```bash
 cd ~/Applications
-sha256sum -c Rigel-0.1.48.AppImage.sha256
-sha256sum -c Bellatrix-0.2.17.AppImage.sha256
+sha256sum -c Rigel-0.1.49.AppImage.sha256
+sha256sum -c Bellatrix-0.2.18.AppImage.sha256
 ```
 
 Both commands should print `OK`.
@@ -92,15 +93,15 @@ Both commands should print `OK`.
 ### 3. Make them executable
 
 ```bash
-chmod +x ~/Applications/Rigel-0.1.48.AppImage
-chmod +x ~/Applications/Bellatrix-0.2.17.AppImage
+chmod +x ~/Applications/Rigel-0.1.49.AppImage
+chmod +x ~/Applications/Bellatrix-0.2.18.AppImage
 ```
 
 ### 4. Run
 
 ```bash
-~/Applications/Rigel-0.1.48.AppImage
-~/Applications/Bellatrix-0.2.17.AppImage
+~/Applications/Rigel-0.1.49.AppImage
+~/Applications/Bellatrix-0.2.18.AppImage
 ```
 
 You can also double-click an AppImage in Files. If your desktop asks whether to
@@ -119,9 +120,9 @@ For each app, for example Rigel:
 
 1. Open **Gearlever**.
 2. Choose **Add AppImage** / **Install**.
-3. Select `~/Applications/Rigel-0.1.48.AppImage`.
+3. Select `~/Applications/Rigel-0.1.49.AppImage`.
 4. Turn on integration when prompted.
-5. Repeat with `Bellatrix-0.2.17.AppImage`.
+5. Repeat with `Bellatrix-0.2.18.AppImage`.
 
 After integration, Rigel and Bellatrix appear in the application grid like any
 other native app. This is the same integration flow used for other AppImages
@@ -149,7 +150,7 @@ recorded version and breaks updates. See
 If an AppImage says it cannot mount, try:
 
 ```bash
-./Rigel-0.1.48.AppImage --appimage-extract-and-run
+./Rigel-0.1.49.AppImage --appimage-extract-and-run
 ```
 
 That extracts the AppImage to a temporary directory and runs it without FUSE.

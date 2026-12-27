@@ -39,7 +39,6 @@ use sirius_audio_theme as theme;
 mod browse;
 use browse::{filter_and_sort, range_ids, selected_visible, SearchField, SortKey};
 
-const ABOUT_ICON: &[u8] = include_bytes!("../packaging/org.siriusos.Bellatrix.png");
 const WINDOW_PERCENTAGES: [u32; 5] = [80, 90, 100, 110, 120];
 
 type MenuAction = (String, bool, Box<dyn Fn()>);
@@ -49,66 +48,61 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
-fn about_logo() -> Option<gtk::gdk::MemoryTexture> {
-    let rgba = image::load_from_memory(ABOUT_ICON).ok()?.to_rgba8();
-    let (width, height) = rgba.dimensions();
-    let bytes = gtk::glib::Bytes::from_owned(rgba.into_raw());
-    Some(gtk::gdk::MemoryTexture::new(
-        width as i32,
-        height as i32,
-        gtk::gdk::MemoryFormat::R8g8b8a8,
-        &bytes,
-        width as usize * 4,
-    ))
+fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
+    let button = gtk::Button::from_icon_name(icon);
+    button.add_css_class("flat");
+    button.set_tooltip_text(Some(tooltip));
+    button
 }
 
-fn show_about(parent: &gtk::Window, app_name: &str, comments: &str) {
-    let window = gtk::Window::builder()
-        .title(format!("About {app_name}"))
-        .transient_for(parent)
-        .modal(true)
-        .resizable(false)
-        .default_width(380)
+fn icon_label_button(icon: &str, label: &str) -> gtk::Button {
+    let button = gtk::Button::new();
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    content.append(&gtk::Image::from_icon_name(icon));
+    let label = gtk::Label::new(Some(label));
+    label.set_xalign(0.0);
+    content.append(&label);
+    button.set_child(Some(&content));
+    button
+}
+
+fn show_about(parent: &impl IsA<gtk::Window>, app_name: &str, app_icon: &str, comments: &str) {
+    let about = adw::AboutWindow::builder()
+        .application_name(app_name)
+        .application_icon(app_icon)
+        .version(env!("CARGO_PKG_VERSION"))
+        .comments(comments)
+        .website("https://github.com/jonathonp3/sirius-os-audio")
+        .license_type(gtk::License::MitX11)
         .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    content.set_margin_top(24);
-    content.set_margin_bottom(24);
-    content.set_margin_start(24);
-    content.set_margin_end(24);
-    content.set_halign(gtk::Align::Center);
-    if let Some(logo) = about_logo() {
-        let picture = gtk::Picture::new();
-        picture.set_paintable(Some(&logo));
-        picture.set_content_fit(gtk::ContentFit::Contain);
-        picture.set_size_request(128, 128);
-        picture.set_halign(gtk::Align::Center);
-        content.append(&picture);
-    }
-    let title = gtk::Label::new(Some(app_name));
-    title.add_css_class("title-1");
-    content.append(&title);
-    let version = gtk::Label::new(Some(&format!("Version {}", env!("CARGO_PKG_VERSION"))));
-    version.add_css_class("dim-label");
-    content.append(&version);
-    let description = gtk::Label::new(Some(comments));
-    description.set_wrap(true);
-    description.set_justify(gtk::Justification::Center);
-    content.append(&description);
-    let website = gtk::LinkButton::with_label(
-        "https://github.com/jonathonp3/sirius-os-audio",
-        "Project website",
-    );
-    content.append(&website);
-    let license = gtk::Label::new(Some("MIT License"));
-    license.add_css_class("dim-label");
-    content.append(&license);
-    let close = gtk::Button::with_label("Close");
-    close.set_halign(gtk::Align::Center);
-    let close_window = window.clone();
-    close.connect_clicked(move |_| close_window.close());
-    content.append(&close);
-    window.set_child(Some(&content));
-    window.present();
+    about.set_transient_for(Some(parent));
+    about.set_modal(true);
+    about.present();
+}
+
+fn dialog_window(
+    parent: &impl IsA<gtk::Window>,
+    title: &str,
+    width: i32,
+    height: i32,
+    modal: bool,
+) -> (adw::Window, gtk::Box) {
+    let window = adw::Window::builder()
+        .title(title)
+        .transient_for(parent)
+        .modal(modal)
+        .default_width(width)
+        .default_height(height)
+        .build();
+    window.set_destroy_with_parent(true);
+    let header = adw::HeaderBar::new();
+    header.set_title_widget(Some(&adw::WindowTitle::new(title, "")));
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(&content));
+    window.set_content(Some(&toolbar));
+    (window, content)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -330,19 +324,23 @@ fn build_ui(app: &adw::Application) {
     let header = adw::HeaderBar::new();
     let title = adw::WindowTitle::new("Bellatrix", "Sirius Audio library");
     header.set_title_widget(Some(&title));
-    let refresh_button = gtk::Button::with_label("Refresh");
+    let refresh_button = icon_button("view-refresh-symbolic", "Refresh library");
     header.pack_end(&refresh_button);
 
     let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 8);
     sidebar.add_css_class("sidebar");
     sidebar.set_size_request(250, -1);
-    let nav_library = gtk::Button::with_label("Library");
+    let nav_library = icon_label_button("folder-music-symbolic", "Library");
     nav_library.add_css_class("nav-button");
-    let nav_queue = gtk::Button::with_label("Queue");
+    let nav_queue = icon_label_button("view-list-symbolic", "Queue");
     nav_queue.add_css_class("nav-button");
     sidebar.append(&nav_library);
     sidebar.append(&nav_queue);
-    let checkbox_toggle = gtk::ToggleButton::with_label("Show checkboxes");
+    let checkbox_toggle = gtk::ToggleButton::builder()
+        .icon_name("checkbox-symbolic")
+        .tooltip_text("Show checkboxes")
+        .build();
+    checkbox_toggle.add_css_class("flat");
     sidebar.append(&checkbox_toggle);
 
     let playlists_heading = gtk::Label::new(Some("Playlists"));
@@ -351,7 +349,7 @@ fn build_ui(app: &adw::Application) {
     sidebar.append(&playlists_heading);
     let new_playlist_entry = gtk::Entry::new();
     new_playlist_entry.set_placeholder_text(Some("New playlist"));
-    let create_playlist_button = gtk::Button::with_label("Create playlist");
+    let create_playlist_button = icon_button("list-add-symbolic", "Create playlist");
     let new_playlist_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     new_playlist_row.append(&new_playlist_entry);
     new_playlist_row.append(&create_playlist_button);
@@ -364,14 +362,16 @@ fn build_ui(app: &adw::Application) {
     playlist_scroll.set_vexpand(true);
     playlist_scroll.set_child(Some(&sidebar_playlists));
     sidebar.append(&playlist_scroll);
-    let add_folder_button = gtk::Button::with_label("Add music folder");
-    let rescan_button = gtk::Button::with_label("Rescan library");
-    let duplicates_button = gtk::Button::with_label("Duplicates");
-    let settings_button = gtk::Button::with_label("Settings");
-    sidebar.append(&add_folder_button);
-    sidebar.append(&rescan_button);
-    sidebar.append(&duplicates_button);
-    sidebar.append(&settings_button);
+    let add_folder_button = icon_button("folder-new-symbolic", "Add music folder");
+    let rescan_button = icon_button("view-refresh-symbolic", "Rescan library");
+    let duplicates_button = icon_button("edit-find-symbolic", "Find duplicate tracks");
+    let settings_button = icon_button("emblem-system-symbolic", "Settings");
+    let sidebar_actions = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    sidebar_actions.append(&add_folder_button);
+    sidebar_actions.append(&rescan_button);
+    sidebar_actions.append(&duplicates_button);
+    sidebar_actions.append(&settings_button);
+    sidebar.append(&sidebar_actions);
     let spectrum_heading = gtk::Label::new(Some("Spectrum"));
     spectrum_heading.set_xalign(0.0);
     spectrum_heading.add_css_class("section-title");
@@ -448,9 +448,9 @@ fn build_ui(app: &adw::Application) {
     selection_label.set_xalign(0.0);
     selection_label.set_hexpand(true);
     selection_label.add_css_class("dim");
-    let select_all = gtk::Button::with_label("Select visible");
-    let clear_selection = gtk::Button::with_label("Clear");
-    let edit_tags = gtk::Button::with_label("Edit tags");
+    let select_all = icon_button("edit-select-all-symbolic", "Select visible tracks");
+    let clear_selection = icon_button("edit-clear-all-symbolic", "Clear selection");
+    let edit_tags = icon_button("document-edit-symbolic", "Edit tags");
     let selection_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     selection_row.append(&result_label);
     selection_row.append(&selection_label);
@@ -492,12 +492,12 @@ fn build_ui(app: &adw::Application) {
     let playlist_count = gtk::Label::new(None);
     playlist_count.set_xalign(0.0);
     playlist_count.add_css_class("dim");
-    let play_playlist = gtk::Button::with_label("Play all");
-    let export_playlist = gtk::Button::with_label("Export M3U8");
-    let rename_playlist = gtk::Button::with_label("Rename");
-    let delete_playlist = gtk::Button::with_label("Delete");
-    let select_all_playlist = gtk::Button::with_label("Select all");
-    let clear_selection_playlist = gtk::Button::with_label("Clear selection");
+    let play_playlist = icon_button("media-playback-start-symbolic", "Play all");
+    let export_playlist = icon_button("document-send-symbolic", "Export playlist as M3U8");
+    let rename_playlist = icon_button("document-edit-symbolic", "Rename playlist");
+    let delete_playlist = icon_button("user-trash-symbolic", "Delete playlist");
+    let select_all_playlist = icon_button("edit-select-all-symbolic", "Select all");
+    let clear_selection_playlist = icon_button("edit-clear-all-symbolic", "Clear selection");
     delete_playlist.add_css_class("destructive-action");
     let playlist_actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     playlist_actions.append(&play_playlist);
@@ -527,7 +527,7 @@ fn build_ui(app: &adw::Application) {
     let queue_count = gtk::Label::new(None);
     queue_count.set_xalign(0.0);
     queue_count.add_css_class("dim");
-    let clear_queue = gtk::Button::with_label("Clear queue");
+    let clear_queue = icon_button("edit-clear-all-symbolic", "Clear queue");
     let queue_header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     queue_header.append(&queue_heading);
     queue_header.append(&queue_count);
@@ -910,7 +910,11 @@ fn wire_checkbox_toggle(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let s = state.clone();
     ui.checkbox_toggle.connect_toggled(move |button| {
         let show = button.is_active();
-        button.set_label(if show { "Hide checkboxes" } else { "Show checkboxes" });
+        button.set_tooltip_text(Some(if show {
+            "Hide checkboxes"
+        } else {
+            "Show checkboxes"
+        }));
         s.borrow_mut().show_checkboxes = show;
         let view = s.borrow().view;
         match view {
@@ -922,14 +926,18 @@ fn wire_checkbox_toggle(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
 }
 
 fn show_error(message: &str) {
-    let window = gtk::Window::builder().title("Bellatrix").build();
     let label = gtk::Label::new(Some(message));
     label.set_wrap(true);
-    label.set_margin_top(24);
-    label.set_margin_bottom(24);
-    label.set_margin_start(24);
-    label.set_margin_end(24);
-    window.set_child(Some(&label));
+    label.set_margin_top(48);
+    label.set_margin_bottom(48);
+    label.set_margin_start(48);
+    label.set_margin_end(48);
+    let window = adw::ApplicationWindow::builder()
+        .title("Bellatrix")
+        .default_width(620)
+        .default_height(360)
+        .build();
+    window.set_content(Some(&label));
     window.present();
 }
 
@@ -1845,38 +1853,28 @@ fn remove_missing_tracks(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     }
 }
 
-fn reset_library_dialog(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, parent: &gtk::Window) {
-    let dialog = gtk::Window::builder()
-        .title("Reset library")
-        .transient_for(parent)
-        .modal(true)
-        .default_width(420)
-        .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    content.set_margin_top(18);
-    content.set_margin_bottom(18);
-    content.set_margin_start(18);
-    content.set_margin_end(18);
-    let label = gtk::Label::new(Some(
-        "Reset the library, queue and playlist entries? Audio files on disk are not deleted.",
-    ));
-    label.set_wrap(true);
-    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    buttons.set_halign(gtk::Align::End);
-    let cancel = gtk::Button::with_label("Cancel");
-    let reset = gtk::Button::with_label("Reset library");
-    reset.add_css_class("destructive-action");
-    buttons.append(&cancel);
-    buttons.append(&reset);
-    content.append(&label);
-    content.append(&buttons);
-    dialog.set_child(Some(&content));
-    let d = dialog.clone();
-    cancel.connect_clicked(move |_| d.close());
+fn reset_library_dialog(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    parent: &impl IsA<gtk::Window>,
+) {
+    let dialog = adw::MessageDialog::new(
+        Some(parent),
+        Some("Reset library"),
+        Some("Reset the library, queue and playlist entries? Audio files on disk are not deleted."),
+    );
+    dialog.set_modal(true);
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("reset", "Reset library");
+    dialog.set_response_appearance("reset", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("reset"));
+    dialog.set_close_response("cancel");
     let u = ui.clone();
     let s = state.clone();
-    let d = dialog.clone();
-    reset.connect_clicked(move |_| {
+    dialog.connect_response(None, move |_, response| {
+        if response != "reset" {
+            return;
+        }
         let client = s.borrow().client.clone();
         if client
             .call::<CleanupResult>("library.reset", &EmptyParams {})
@@ -1889,7 +1887,6 @@ fn reset_library_dialog(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, parent: &gtk::W
                 st.selection_focus = None;
                 st.selected_playlist = None;
             }
-            d.close();
             refresh_library(&u, &s);
             refresh_playlists(&u, &s);
             refresh_queue(&u, &s);
@@ -1971,14 +1968,8 @@ fn rescan_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
 }
 
 fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
-    let window = gtk::Window::builder()
-        .title("Bellatrix settings")
-        .transient_for(&ui.window)
-        .modal(true)
-        .default_width(480)
-        .default_height(600)
-        .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    let (window, content) = dialog_window(&ui.window, "Bellatrix settings", 480, 600, true);
+    content.set_spacing(12);
     content.set_margin_top(18);
     content.set_margin_bottom(18);
     content.set_margin_start(18);
@@ -2225,16 +2216,15 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let about_button = gtk::Button::with_label("About Bellatrix");
     let about_parent = window.clone();
     about_button.connect_clicked(move |_| {
-        show_about(&about_parent, "Bellatrix", "Sirius OS music library manager");
+        show_about(
+            &about_parent,
+            "Bellatrix",
+            "org.siriusos.Bellatrix",
+            "Sirius OS music library manager",
+        );
     });
     content.append(&about_button);
 
-    let close = gtk::Button::with_label("Close");
-    close.set_halign(gtk::Align::End);
-    let w = window.clone();
-    close.connect_clicked(move |_| w.close());
-    content.append(&close);
-    window.set_child(Some(&content));
     window.present();
 }
 
@@ -2300,14 +2290,8 @@ fn open_tag_editor_for_ids(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, ids: Vec<i64
         "Genre",
     ];
 
-    let dialog = gtk::Window::builder()
-        .title("Edit tags")
-        .transient_for(&ui.window)
-        .modal(true)
-        .default_width(560)
-        .default_height(640)
-        .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    let (dialog, content) = dialog_window(&ui.window, "Edit tags", 560, 640, true);
+    content.set_spacing(10);
     content.set_margin_top(18);
     content.set_margin_bottom(18);
     content.set_margin_start(18);
@@ -2429,7 +2413,6 @@ fn open_tag_editor_for_ids(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, ids: Vec<i64
     buttons.append(&cancel);
     buttons.append(&apply);
     content.append(&buttons);
-    dialog.set_child(Some(&content));
     dialog.set_default_widget(Some(&apply));
     let d = dialog.clone();
     cancel.connect_clicked(move |_| d.close());
@@ -2558,14 +2541,8 @@ fn open_duplicates(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             return;
         }
     };
-    let window = gtk::Window::builder()
-        .title("Duplicate tracks")
-        .transient_for(&ui.window)
-        .modal(true)
-        .default_width(820)
-        .default_height(620)
-        .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    let (window, content) = dialog_window(&ui.window, "Duplicate tracks", 820, 620, true);
+    content.set_spacing(10);
     content.set_margin_top(16);
     content.set_margin_bottom(16);
     content.set_margin_start(16);
@@ -2683,15 +2660,10 @@ fn open_duplicates(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
 
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     buttons.set_halign(gtk::Align::End);
-    let close = gtk::Button::with_label("Close");
     let remove_all = gtk::Button::with_label("Remove duplicates (keep first)");
     remove_all.add_css_class("destructive-action");
-    buttons.append(&close);
     buttons.append(&remove_all);
     content.append(&buttons);
-    window.set_child(Some(&content));
-    let w = window.clone();
-    close.connect_clicked(move |_| w.close());
 
     let u = ui.clone();
     let s = state.clone();
@@ -2742,38 +2714,37 @@ fn rename_playlist_dialog(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         return;
     };
     let current = state.borrow().playlist_name.clone();
-    let dialog = gtk::Window::builder()
-        .title("Rename playlist")
-        .transient_for(&ui.window)
-        .modal(true)
-        .default_width(380)
-        .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    content.set_margin_top(18);
-    content.set_margin_bottom(18);
-    content.set_margin_start(18);
-    content.set_margin_end(18);
+    let dialog = adw::MessageDialog::new(
+        Some(&ui.window),
+        Some("Rename playlist"),
+        Some("Enter a new name for this playlist."),
+    );
+    dialog.set_modal(true);
     let entry = gtk::Entry::new();
     entry.set_text(&current);
     entry.set_activates_default(true);
-    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    buttons.set_halign(gtk::Align::End);
-    let cancel = gtk::Button::with_label("Cancel");
-    let apply = gtk::Button::with_label("Rename");
-    apply.add_css_class("suggested-action");
-    buttons.append(&cancel);
-    buttons.append(&apply);
-    content.append(&entry);
-    content.append(&buttons);
-    dialog.set_child(Some(&content));
-    dialog.set_default_widget(Some(&apply));
-    let d = dialog.clone();
-    cancel.connect_clicked(move |_| d.close());
+    dialog.set_extra_child(Some(&entry));
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("rename", "Rename");
+    dialog.set_response_appearance("rename", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("rename"));
+    dialog.set_close_response("cancel");
+    dialog.set_response_enabled("rename", !current.trim().is_empty());
+    let changed_dialog = dialog.clone();
+    let changed_entry = entry.clone();
+    entry.connect_changed(move |_| {
+        changed_dialog.set_response_enabled(
+            "rename",
+            !changed_entry.text().trim().is_empty(),
+        );
+    });
     let u = ui.clone();
     let s = state.clone();
     let e = entry.clone();
-    let d = dialog.clone();
-    apply.connect_clicked(move |_| {
+    dialog.connect_response(None, move |_, response| {
+        if response != "rename" {
+            return;
+        }
         let name = e.text().trim().to_string();
         if name.is_empty() {
             set_status(&u, "Enter a playlist name");
@@ -2787,7 +2758,6 @@ fn rename_playlist_dialog(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             )
             .is_ok()
         {
-            d.close();
             refresh_playlists(&u, &s);
             refresh_playlist_page(&u, &s);
             set_status(&u, "Playlist renamed");
@@ -2804,35 +2774,23 @@ fn delete_playlist_dialog(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         return;
     };
     let name = state.borrow().playlist_name.clone();
-    let dialog = gtk::Window::builder()
-        .title("Delete playlist")
-        .transient_for(&ui.window)
-        .modal(true)
-        .default_width(380)
-        .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    content.set_margin_top(18);
-    content.set_margin_bottom(18);
-    content.set_margin_start(18);
-    content.set_margin_end(18);
-    let label = gtk::Label::new(Some(&format!("Delete playlist \"{name}\"?")));
-    label.set_wrap(true);
-    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    buttons.set_halign(gtk::Align::End);
-    let cancel = gtk::Button::with_label("Cancel");
-    let delete = gtk::Button::with_label("Delete");
-    delete.add_css_class("destructive-action");
-    buttons.append(&cancel);
-    buttons.append(&delete);
-    content.append(&label);
-    content.append(&buttons);
-    dialog.set_child(Some(&content));
-    let d = dialog.clone();
-    cancel.connect_clicked(move |_| d.close());
+    let dialog = adw::MessageDialog::new(
+        Some(&ui.window),
+        Some("Delete playlist"),
+        Some(&format!("Delete playlist \"{name}\"?")),
+    );
+    dialog.set_modal(true);
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("delete", "Delete");
+    dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
     let u = ui.clone();
     let s = state.clone();
-    let d = dialog.clone();
-    delete.connect_clicked(move |_| {
+    dialog.connect_response(None, move |_, response| {
+        if response != "delete" {
+            return;
+        }
         let client = s.borrow().client.clone();
         if client
             .call::<serde_json::Value>(
@@ -2844,7 +2802,6 @@ fn delete_playlist_dialog(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             s.borrow_mut().selected_playlist = None;
             choose_view(&u, &s, View::Library);
             refresh_playlists(&u, &s);
-            d.close();
             set_status(&u, "Playlist deleted");
         } else {
             set_status(&u, "Could not delete playlist");
@@ -3132,22 +3089,12 @@ fn show_add_to_playlist_picker(
     state: &Rc<RefCell<State>>,
     track_ids: Vec<i64>,
 ) {
-    let window = gtk::Window::builder()
-        .title("Add to Playlist")
-        .transient_for(&ui.window)
-        .modal(true)
-        .default_width(360)
-        .default_height(420)
-        .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let (window, content) = dialog_window(&ui.window, "Add to Playlist", 360, 420, true);
+    content.set_spacing(8);
     content.set_margin_top(16);
     content.set_margin_bottom(16);
     content.set_margin_start(16);
     content.set_margin_end(16);
-    let heading = gtk::Label::new(Some("Add to Playlist"));
-    heading.set_xalign(0.0);
-    heading.add_css_class("page-title");
-    content.append(&heading);
     let subtitle = gtk::Label::new(Some(&format!(
         "Choose a playlist for {} selected track(s)",
         track_ids.len()
@@ -3183,7 +3130,6 @@ fn show_add_to_playlist_picker(
     scroll.set_vexpand(true);
     scroll.set_child(Some(&list));
     content.append(&scroll);
-    window.set_child(Some(&content));
     window.present();
 }
 
