@@ -24,6 +24,12 @@ both automatically.
 
 **Download:** [Rigel 0.1.49 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Rigel-0.1.49.AppImage) · [Bellatrix 0.2.18 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Bellatrix-0.2.18.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest)
 
+## Screenshots
+
+![Rigel player window](screenshots/rigel.png)
+
+![Bellatrix library window](screenshots/bellatrix.png)
+
 ## Features
 
 - Local FLAC, AAC/M4A, MP3, Opus/WebM and Ogg playback
