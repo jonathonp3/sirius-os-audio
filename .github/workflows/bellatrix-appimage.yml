@@ -14,6 +14,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    # Keep this in sync with the BlueBuild Fedora release.
+    container: registry.fedoraproject.org/fedora:45
     defaults:
       run:
         working-directory: sirius-os-audio
@@ -25,10 +27,14 @@ jobs:
         with:
           repository: jonathonp3/sirius-os-media
           path: sirius-os-media
-      - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libasound2-dev pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev zsync
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - name: Install Fedora build dependencies
+        run: |
+          dnf install -y \
+            gtk4-devel libadwaita-devel alsa-lib-devel pkgconf-pkg-config \
+            libxkbcommon-devel wayland-devel libX11-devel \
+            libXcursor-devel libXi-devel libXrandr-devel mesa-libGL-devel \
+            gcc gcc-c++ make cargo rust \
+            zsync git curl ca-certificates gh file squashfs-tools
       - run: cargo build --release --locked -p bellatrix -p sirius-audio-engine
       - run: bash apps/bellatrix/packaging/package-appimage.sh
       - run: |
@@ -45,6 +51,7 @@ jobs:
       - name: Prune older Bellatrix assets
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' apps/bellatrix/Cargo.toml | head -1)
           for asset in $(gh release view latest --json assets --jq '.assets[].name'); do

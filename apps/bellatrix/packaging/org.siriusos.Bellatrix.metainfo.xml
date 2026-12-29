@@ -18,6 +18,9 @@
     <category>Music</category>
   </categories>
   <releases>
+    <release version="0.2.19" date="2026-12-29">
+      <description><p>Build the AppImage in a Fedora 45 container with Fedora's GTK4, libadwaita, ALSA, Wayland, and X11 development packages so the binary matches the Fedora runtime stack.</p></description>
+    </release>
     <release version="0.2.18" date="2026-12-27">
       <description><p>Modernize the GNOME interface with icon-based sidebar, library, playlist and queue controls, a native About window, and native dialogs and settings chrome.</p></description>
     </release>
