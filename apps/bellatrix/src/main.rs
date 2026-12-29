@@ -34,7 +34,6 @@ use sirius_audio_protocol::queue::{
 };
 use sirius_audio_protocol::visualizer::{VisualizerSubscribeParams, VisualizerSubscribeResult};
 use sirius_audio_protocol::{EmptyParams, Event};
-use sirius_audio_theme as theme;
 
 mod browse;
 use browse::{filter_and_sort, range_ids, selected_visible, SearchField, SortKey};
@@ -383,17 +382,16 @@ fn build_ui(app: &adw::Application) {
     let visualizer_bands = Rc::new(RefCell::new(Vec::<f32>::new()));
     {
         let bands = visualizer_bands.clone();
-        visualizer.set_draw_func(move |_, cr, width, height| {
+        visualizer.set_draw_func(move |area, cr, width, height| {
             let bands = bands.borrow();
             if bands.is_empty() {
                 return;
             }
-            let palette = theme::current();
-            let (red, green, blue) = palette.rgb_hex(&palette.accent);
+            let accent = area.color();
             cr.set_source_rgba(
-                red as f64 / 255.0,
-                green as f64 / 255.0,
-                blue as f64 / 255.0,
+                accent.red() as f64,
+                accent.green() as f64,
+                accent.blue() as f64,
                 0.95,
             );
             let count = bands.len();
@@ -729,67 +727,51 @@ fn visualizer_heights(bands: &[f32], height: f64) -> Vec<f64> {
 }
 
 fn apply_theme_color_scheme() {
-    adw::StyleManager::default().set_color_scheme(if theme::current().is_light() {
-        adw::ColorScheme::ForceLight
-    } else {
-        adw::ColorScheme::ForceDark
-    });
+    adw::StyleManager::default().set_color_scheme(adw::ColorScheme::Default);
 }
 
 fn install_css() {
-    let palette = theme::current();
     let css = r#"
-    window, .background { background-color: #1e282c; color: #c3c7d1; }
-    headerbar { background-color: #1e282c; color: #c3c7d1; border-bottom: 1px solid #344248; box-shadow: none; }
-    .sidebar { background-color: #222e32; border-right: 1px solid #344248; padding: 14px; }
-    .library-page { padding: 18px; background-color: #1e282c; }
-    .page-title { font-size: 22px; font-weight: 800; color: #c3c7d1; }
-    .section-title { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #8b99a0; }
-    .dim { font-size: 11px; color: #8b99a0; }
-    .status { font-size: 11px; color: #6f7d84; padding-top: 4px; }
+    window, .background { background-color: @window_bg_color; color: @window_fg_color; }
+    headerbar { background-color: @headerbar_bg_color; color: @headerbar_fg_color; border-bottom: 1px solid alpha(@window_fg_color, 0.15); box-shadow: none; }
+    .sidebar { background-color: @sidebar_bg_color; color: @sidebar_fg_color; border-right: 1px solid alpha(@window_fg_color, 0.15); padding: 14px; }
+    .library-page { padding: 18px; background-color: @view_bg_color; }
+    .page-title { font-size: 22px; font-weight: 800; color: @window_fg_color; }
+    .section-title { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: alpha(@window_fg_color, 0.65); }
+    .dim { font-size: 11px; color: alpha(@window_fg_color, 0.65); }
+    .status { font-size: 11px; color: alpha(@window_fg_color, 0.55); padding-top: 4px; }
     .nav-button { background: transparent; border: none; box-shadow: none; padding: 8px 10px; }
-    .nav-button.active { background-color: alpha(#76a7a7, 0.24); }
+    .nav-button.active { background-color: alpha(@accent_bg_color, 0.24); }
     .playlist-list, .track-list { background: transparent; }
     .playlist-row { padding: 6px 8px; border-radius: 7px; }
-    .playlist-row:hover, .track-row:hover { background-color: alpha(#76a7a7, 0.08); }
-    .playlist-row.selected, .track-row.selected { background-color: alpha(#76a7a7, 0.30); }
+    .playlist-row:hover, .track-row:hover { background-color: alpha(@accent_bg_color, 0.08); }
+    .playlist-row.selected, .track-row.selected { background-color: alpha(@accent_bg_color, 0.25); }
     .track-row { padding: 7px 10px; border-radius: 8px; }
-    .column-header { padding: 0 10px 4px 10px; color: #6f7d84; font-size: 11px; font-weight: 700; }
-    .row-title { font-weight: 600; font-size: 14px; color: #c3c7d1; }
-    .row-artist { font-size: 12px; color: #8b99a0; }
-    .row-meta { font-size: 12px; color: #8b99a0; }
-    .row-time { font-size: 11px; color: #6f7d84; font-feature-settings: "tnum"; }
-    .album-art { border-radius: 9px; background-color: #273338; }
-    .row-art { border-radius: 5px; background-color: #273338; }
-    .visualizer { background-color: #273338; border-radius: 8px; }
-    .player-bar { background-color: #222e32; border-top: 1px solid #344248; padding: 2px 16px; }
-    .now-title { font-weight: 700; font-size: 15px; color: #c3c7d1; }
-    .now-subtitle { font-size: 12px; color: #8b99a0; }
-    .now-album { font-size: 11px; color: #6f7d84; }
-    .time { font-size: 11px; color: #8b99a0; font-feature-settings: "tnum"; }
+    .column-header { padding: 0 10px 4px 10px; color: alpha(@window_fg_color, 0.55); font-size: 11px; font-weight: 700; }
+    .row-title { font-weight: 600; font-size: 14px; color: @window_fg_color; }
+    .row-artist { font-size: 12px; color: alpha(@window_fg_color, 0.7); }
+    .row-meta { font-size: 12px; color: alpha(@window_fg_color, 0.7); }
+    .row-time { font-size: 11px; color: alpha(@window_fg_color, 0.55); font-feature-settings: "tnum"; }
+    .album-art { border-radius: 9px; background-color: @card_bg_color; }
+    .row-art { border-radius: 5px; background-color: @card_bg_color; }
+    .visualizer { background-color: @card_bg_color; color: @accent_bg_color; border-radius: 8px; }
+    .player-bar { background-color: @headerbar_bg_color; border-top: 1px solid alpha(@window_fg_color, 0.15); padding: 2px 16px; }
+    .now-title { font-weight: 700; font-size: 15px; color: @window_fg_color; }
+    .now-subtitle { font-size: 12px; color: alpha(@window_fg_color, 0.7); }
+    .now-album { font-size: 11px; color: alpha(@window_fg_color, 0.55); }
+    .time { font-size: 11px; color: alpha(@window_fg_color, 0.7); font-feature-settings: "tnum"; }
     .transport { background: transparent; border: none; box-shadow: none; min-width: 38px; min-height: 38px; }
-    .play-button { min-width: 46px; min-height: 46px; border-radius: 23px; background-color: #76a7a7; color: #0f1e20; }
+    .play-button { min-width: 46px; min-height: 46px; border-radius: 23px; background-color: @accent_bg_color; color: @accent_fg_color; }
     popover.sirius-menu { background: transparent; }
-    popover.sirius-menu > contents { background-color: #222e32; color: #c3c7d1; border: 1px solid #344248; border-radius: 10px; box-shadow: 0 6px 20px alpha(#000000, 0.35); padding: 6px; }
-    .context-menu { background-color: #222e32; color: #c3c7d1; border-radius: 8px; padding: 0; }
-    .context-menu button { color: #c3c7d1; padding: 7px 10px; border-radius: 6px; }
-    .context-menu button:hover { background-color: alpha(#76a7a7, 0.18); }
-    .context-menu button:disabled { color: #6f7d84; }
-    .context-menu separator { background-color: #344248; margin: 5px 4px; }
-    .picker-button { color: #c3c7d1; padding: 10px 12px; border-radius: 8px; }
-    .picker-button:hover { background-color: alpha(#76a7a7, 0.18); }
+    popover.sirius-menu > contents { background-color: @popover_bg_color; color: @popover_fg_color; border: 1px solid alpha(@window_fg_color, 0.15); border-radius: 10px; box-shadow: 0 6px 20px alpha(#000000, 0.35); padding: 6px; }
+    .context-menu { background-color: @popover_bg_color; color: @popover_fg_color; border-radius: 8px; padding: 0; }
+    .context-menu button { color: @popover_fg_color; padding: 7px 10px; border-radius: 6px; }
+    .context-menu button:hover { background-color: alpha(@accent_bg_color, 0.18); }
+    .context-menu button:disabled { color: alpha(@window_fg_color, 0.45); }
+    .context-menu separator { background-color: alpha(@window_fg_color, 0.15); margin: 5px 4px; }
+    .picker-button { color: @window_fg_color; padding: 10px 12px; border-radius: 8px; }
+    .picker-button:hover { background-color: alpha(@accent_bg_color, 0.18); }
     "#;
-    let css = css
-        .replace("#1e282c", &palette.bg)
-        .replace("#222e32", &palette.base)
-        .replace("#273338", &palette.panel)
-        .replace("#344248", &palette.border)
-        .replace("#c3c7d1", &palette.text)
-        .replace("#aeb5bd", &palette.text_soft)
-        .replace("#8b99a0", &palette.muted)
-        .replace("#6f7d84", &palette.muted_dim)
-        .replace("#76a7a7", &palette.accent)
-        .replace("#0f1e20", &palette.accent_fg);
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&css);
     if let Some(display) = gdk::Display::default() {
@@ -1979,63 +1961,13 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     appearance.set_xalign(0.0);
     appearance.add_css_class("section-title");
     content.append(&appearance);
-    let theme_names = ["Ant", "Light", "Dark", "Sweet", "Mocha Blue", "Custom"];
-    let theme_drop = gtk::DropDown::from_strings(&theme_names);
-    let palette = theme::current();
-    let selected_theme = if palette.bg.eq_ignore_ascii_case(&theme::ant().bg) {
-        0
-    } else if palette.bg.eq_ignore_ascii_case(&theme::ant_light().bg) {
-        1
-    } else if palette.bg.eq_ignore_ascii_case(&theme::sweet().bg) {
-        3
-    } else if palette.bg.eq_ignore_ascii_case(&theme::mocha_blue().bg) {
-        4
-    } else {
-        5
-    };
-    theme_drop.set_selected(selected_theme);
     let theme_note = gtk::Label::new(Some(
-        "Ant, Light, Dark, Sweet and Mocha Blue are built in. Custom uses ~/.config/sirius-audio/theme.json.",
+        "Bellatrix follows the system GTK theme and color scheme.",
     ));
     theme_note.set_xalign(0.0);
     theme_note.set_wrap(true);
     theme_note.add_css_class("dim");
-    content.append(&theme_drop);
     content.append(&theme_note);
-    let custom_theme_button = gtk::Button::with_label("Choose custom theme file…");
-    let custom_parent = window.clone();
-    let custom_drop = theme_drop.clone();
-    let custom_ui = ui.clone();
-    custom_theme_button.connect_clicked(move |_| {
-        let dialog = gtk::FileDialog::new();
-        dialog.set_title("Choose Bellatrix theme file");
-        dialog.set_modal(true);
-        let parent = custom_parent.clone();
-        let drop = custom_drop.clone();
-        let u = custom_ui.clone();
-        dialog.open(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
-            let Ok(file) = result else {
-                return;
-            };
-            let Some(path) = file.path() else {
-                return;
-            };
-            if theme::save_custom_file(&path) && theme::set_theme("custom") {
-                adw::StyleManager::default().set_color_scheme(if theme::current().is_light() {
-                    adw::ColorScheme::ForceLight
-                } else {
-                    adw::ColorScheme::ForceDark
-                });
-                install_css();
-                u.visualizer.queue_draw();
-                drop.set_selected(5);
-                set_status(&u, &format!("Theme loaded from {}", path.display()));
-            } else {
-                set_status(&u, "Could not load that theme file");
-            }
-        });
-    });
-    content.append(&custom_theme_button);
     let window_appearance = gtk::Label::new(Some("WINDOW SIZE"));
     window_appearance.set_xalign(0.0);
     window_appearance.add_css_class("section-title");
@@ -2075,42 +2007,6 @@ fn open_settings(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     window_note.set_wrap(true);
     window_note.add_css_class("dim");
     content.append(&window_note);
-    {
-        let u = ui.clone();
-        theme_drop.connect_selected_notify(move |drop| {
-            let spec = match drop.selected() {
-                0 => "ant",
-                1 => "light",
-                2 => "dark",
-                3 => "sweet",
-                4 => "mocha-blue",
-                _ => "custom",
-            };
-            if spec != "custom" {
-                let _ = theme::save_builtin(spec);
-            }
-            if theme::set_theme(spec) {
-                let manager = adw::StyleManager::default();
-                if spec == "light" {
-                    manager.set_color_scheme(adw::ColorScheme::ForceLight);
-                } else if spec == "custom" {
-                    manager.set_color_scheme(if theme::current().is_light() {
-                        adw::ColorScheme::ForceLight
-                    } else {
-                        adw::ColorScheme::ForceDark
-                    });
-                } else if spec != "custom" {
-                    manager.set_color_scheme(adw::ColorScheme::ForceDark);
-                }
-                install_css();
-                u.visualizer.queue_draw();
-                set_status(&u, &format!("Theme set to {spec}"));
-            } else {
-                set_status(&u, "Could not load that theme");
-            }
-        });
-    }
-
     let device_heading = gtk::Label::new(Some("OUTPUT DEVICE"));
     device_heading.set_xalign(0.0);
     device_heading.add_css_class("section-title");

@@ -177,7 +177,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "bellatrix"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "glib",
  "gtk4",
@@ -185,7 +185,6 @@ dependencies = [
  "serde_json",
  "sirius-audio-client",
  "sirius-audio-protocol",
- "sirius-audio-theme",
  "sirius-audio-tray",
 ]
 
@@ -1742,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "rigel"
-version = "0.1.50"
+version = "0.1.51"
 dependencies = [
  "async-channel",
  "glib",
@@ -1752,7 +1751,6 @@ dependencies = [
  "serde_json",
  "sirius-audio-client",
  "sirius-audio-protocol",
- "sirius-audio-theme",
  "sirius-audio-tray",
  "tokio",
 ]
@@ -1985,13 +1983,6 @@ name = "sirius-audio-protocol"
 version = "0.1.0"
 dependencies = [
  "serde",
- "serde_json",
-]
-
-[[package]]
-name = "sirius-audio-theme"
-version = "0.1.0"
-dependencies = [
  "serde_json",
 ]
 

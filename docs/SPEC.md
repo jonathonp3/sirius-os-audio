@@ -231,7 +231,7 @@ metadata lookup, tag presets, lyrics editing, undo and audio-file backups in v1.
   cover keep/replace/remove.
 - Duplicate detection window with per-row delete, keep-first cleanup and
   optional file deletion.
-- Settings: theme, output device, crossfade, remove missing tracks and reset
+- Settings: output device, crossfade, remove missing tracks and reset
   library.
 - No MPRIS registration; playback, device, queue and playlist state stay in
   the daemon.

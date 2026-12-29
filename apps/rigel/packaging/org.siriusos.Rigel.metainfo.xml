@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.51" date="2026-12-30">
+      <description><p>Follow the system GTK theme and color scheme. Remove the built-in and custom theme selector, bundled palette files, and JSON theme storage.</p></description>
+    </release>
     <release version="0.1.50" date="2026-12-29">
       <description><p>Build the AppImage in a Fedora 45 container with Fedora's GTK4, libadwaita, ALSA, Wayland, and X11 development packages so the binary matches the Fedora runtime stack.</p></description>
     </release>

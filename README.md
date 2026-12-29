@@ -22,7 +22,7 @@ both automatically.
 
 **Status:** working desktop release (Rigel 0.1.x, Bellatrix 0.2.x) under active daily-use testing.
 
-**Download:** [Rigel 0.1.50 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Rigel-0.1.50.AppImage) · [Bellatrix 0.2.19 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Bellatrix-0.2.19.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest)
+**Download:** [Rigel 0.1.51 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Rigel-0.1.51.AppImage) · [Bellatrix 0.2.20 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Bellatrix-0.2.20.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest)
 
 ## Screenshots
 
@@ -53,7 +53,7 @@ both automatically.
 - Spectrum visualizer
 - MPRIS metadata and artwork for desklets, media keys and remotes
 - System tray with Show, Hide to tray and Quit
-- Ant, Ant Light, Sweet, Mocha Blue and custom themes
+- Follows the system GTK theme and color scheme
 - Rigel window size as a percentage of the primary monitor
 
 ## Install the AppImage
@@ -69,8 +69,8 @@ https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest
 You need both files if you want both apps:
 
 ```text
-Rigel-0.1.50.AppImage
-Bellatrix-0.2.19.AppImage
+Rigel-0.1.51.AppImage
+Bellatrix-0.2.20.AppImage
 ```
 
 The same download → verify → run pattern works for either app, just like
@@ -94,8 +94,8 @@ files from the latest release. Put them in `~/Applications`.
 
 ```bash
 cd ~/Applications
-sha256sum -c Rigel-0.1.50.AppImage.sha256
-sha256sum -c Bellatrix-0.2.19.AppImage.sha256
+sha256sum -c Rigel-0.1.51.AppImage.sha256
+sha256sum -c Bellatrix-0.2.20.AppImage.sha256
 ```
 
 Both commands should print `OK`.
@@ -103,15 +103,15 @@ Both commands should print `OK`.
 ### 3. Make them executable
 
 ```bash
-chmod +x ~/Applications/Rigel-0.1.50.AppImage
-chmod +x ~/Applications/Bellatrix-0.2.19.AppImage
+chmod +x ~/Applications/Rigel-0.1.51.AppImage
+chmod +x ~/Applications/Bellatrix-0.2.20.AppImage
 ```
 
 ### 4. Run
 
 ```bash
-~/Applications/Rigel-0.1.50.AppImage
-~/Applications/Bellatrix-0.2.19.AppImage
+~/Applications/Rigel-0.1.51.AppImage
+~/Applications/Bellatrix-0.2.20.AppImage
 ```
 
 You can also double-click an AppImage in Files. If your desktop asks whether to
@@ -130,9 +130,9 @@ For each app, for example Rigel:
 
 1. Open **Gearlever**.
 2. Choose **Add AppImage** / **Install**.
-3. Select `~/Applications/Rigel-0.1.50.AppImage`.
+3. Select `~/Applications/Rigel-0.1.51.AppImage`.
 4. Turn on integration when prompted.
-5. Repeat with `Bellatrix-0.2.19.AppImage`.
+5. Repeat with `Bellatrix-0.2.20.AppImage`.
 
 After integration, Rigel and Bellatrix appear in the application grid like any
 other native app. This is the same integration flow used for other AppImages
@@ -160,7 +160,7 @@ recorded version and breaks updates. See
 If an AppImage says it cannot mount, try:
 
 ```bash
-./Rigel-0.1.50.AppImage --appimage-extract-and-run
+./Rigel-0.1.51.AppImage --appimage-extract-and-run
 ```
 
 That extracts the AppImage to a temporary directory and runs it without FUSE.
@@ -186,22 +186,12 @@ daemon started by that app so the AppImage can be replaced during an update.
 ```text
 ~/.local/share/sirius-os-audio/library.db     library, queue, playlists, settings
 ~/.local/share/sirius-os-audio/art/           extracted album art cache
-~/.config/sirius-audio/theme.json             optional custom theme
 $XDG_RUNTIME_DIR/sirius-audio.sock             daemon socket
 ```
 
-Custom theme documentation: [docs/THEMES.md](docs/THEMES.md).
-
-Rigel and Bellatrix use Sirius Audio's JSON color palette format, not GTK
-`gtk.css` files. Use the built-in **Mocha Blue** entry in Settings or select
-`themes/mocha-blue.json` with **Choose custom theme file…**. Copying a GTK
-theme CSS file into this project will not change these apps.
-
-Themes can be selected in Bellatrix's Settings or in Rigel's Settings. Both
-settings windows include **Choose custom theme file…** to pick and persist a
-JSON palette. Custom themes are loaded from
-`~/.config/sirius-audio/theme.json`, a path in `SIRIUS_AUDIO_THEME`, or the
-theme file picker. Both settings windows also include an **About** button.
+Rigel and Bellatrix follow the system GTK theme and color scheme, including
+light/dark mode and the system accent color. There is no app-specific theme
+selector or palette file. Both settings windows include an **About** button.
 
 ## Library reset and missing files
 
@@ -264,6 +254,5 @@ data.
 - [Product and engineering specification](docs/SPEC.md)
 - [Engine protocol](docs/PROTOCOL.md)
 - [UI and album art rules](docs/UI.md)
-- [Custom themes](docs/THEMES.md)
 - [Database schema](docs/SCHEMA.md)
 - [AppImage packaging and release rules](docs/PACKAGING.md)
