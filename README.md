@@ -22,7 +22,7 @@ both automatically.
 
 **Status:** working desktop release (Rigel 0.1.x, Bellatrix 0.2.x) under active daily-use testing.
 
-**Download:** [Rigel 0.1.51 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Rigel-0.1.51.AppImage) · [Bellatrix 0.2.20 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Bellatrix-0.2.20.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest)
+**Download:** [Rigel 0.1.52 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Rigel-0.1.52.AppImage) · [Bellatrix 0.2.21 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Bellatrix-0.2.21.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest)
 
 ## Screenshots
 
@@ -53,7 +53,7 @@ both automatically.
 - Spectrum visualizer
 - MPRIS metadata and artwork for desklets, media keys and remotes
 - System tray with Show, Hide to tray and Quit
-- Follows the system GTK theme and color scheme
+- Follows the system GTK theme and color scheme, including bundled Sweet and Space-dark overlays
 - Rigel window size as a percentage of the primary monitor
 
 ## Install the AppImage
@@ -69,8 +69,8 @@ https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest
 You need both files if you want both apps:
 
 ```text
-Rigel-0.1.51.AppImage
-Bellatrix-0.2.20.AppImage
+Rigel-0.1.52.AppImage
+Bellatrix-0.2.21.AppImage
 ```
 
 The same download → verify → run pattern works for either app, just like
@@ -94,8 +94,8 @@ files from the latest release. Put them in `~/Applications`.
 
 ```bash
 cd ~/Applications
-sha256sum -c Rigel-0.1.51.AppImage.sha256
-sha256sum -c Bellatrix-0.2.20.AppImage.sha256
+sha256sum -c Rigel-0.1.52.AppImage.sha256
+sha256sum -c Bellatrix-0.2.21.AppImage.sha256
 ```
 
 Both commands should print `OK`.
@@ -103,15 +103,15 @@ Both commands should print `OK`.
 ### 3. Make them executable
 
 ```bash
-chmod +x ~/Applications/Rigel-0.1.51.AppImage
-chmod +x ~/Applications/Bellatrix-0.2.20.AppImage
+chmod +x ~/Applications/Rigel-0.1.52.AppImage
+chmod +x ~/Applications/Bellatrix-0.2.21.AppImage
 ```
 
 ### 4. Run
 
 ```bash
-~/Applications/Rigel-0.1.51.AppImage
-~/Applications/Bellatrix-0.2.20.AppImage
+~/Applications/Rigel-0.1.52.AppImage
+~/Applications/Bellatrix-0.2.21.AppImage
 ```
 
 You can also double-click an AppImage in Files. If your desktop asks whether to
@@ -130,9 +130,9 @@ For each app, for example Rigel:
 
 1. Open **Gearlever**.
 2. Choose **Add AppImage** / **Install**.
-3. Select `~/Applications/Rigel-0.1.51.AppImage`.
+3. Select `~/Applications/Rigel-0.1.52.AppImage`.
 4. Turn on integration when prompted.
-5. Repeat with `Bellatrix-0.2.20.AppImage`.
+5. Repeat with `Bellatrix-0.2.21.AppImage`.
 
 After integration, Rigel and Bellatrix appear in the application grid like any
 other native app. This is the same integration flow used for other AppImages
@@ -160,7 +160,7 @@ recorded version and breaks updates. See
 If an AppImage says it cannot mount, try:
 
 ```bash
-./Rigel-0.1.51.AppImage --appimage-extract-and-run
+./Rigel-0.1.52.AppImage --appimage-extract-and-run
 ```
 
 That extracts the AppImage to a temporary directory and runs it without FUSE.
@@ -190,8 +190,11 @@ $XDG_RUNTIME_DIR/sirius-audio.sock             daemon socket
 ```
 
 Rigel and Bellatrix follow the system GTK theme and color scheme, including
-light/dark mode and the system accent color. There is no app-specific theme
-selector or palette file. Both settings windows include an **About** button.
+light/dark mode and the system accent color. They also apply bundled Sweet and
+Space-dark libadwaita color overlays automatically, with optional per-user
+overrides at `~/.local/share/themes/<gtk-theme>/libadwaita/{light,dark}.css`.
+There is no app-specific theme selector or palette file. Both settings windows
+include an **About** button.
 
 ## Library reset and missing files
 

@@ -18,6 +18,9 @@
     <category>Music</category>
   </categories>
   <releases>
+    <release version="0.2.21" date="2026-12-30">
+      <description><p>Apply bundled Sweet and Space-dark libadwaita color overlays automatically and update them when GNOME’s theme or light/dark scheme changes.</p></description>
+    </release>
     <release version="0.2.20" date="2026-12-30">
       <description><p>Follow the system GTK theme and color scheme. Remove the built-in and custom theme selector, bundled palette files, and JSON theme storage.</p></description>
     </release>
