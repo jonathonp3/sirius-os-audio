@@ -211,12 +211,20 @@ daemon started by that app so the AppImage can be replaced during an update.
 $XDG_RUNTIME_DIR/sirius-audio.sock             daemon socket
 ```
 
+## Theme integration
+
 Rigel and Bellatrix follow the system GTK theme and color scheme, including
 light/dark mode and the system accent color. They also apply bundled Sweet and
 Space-dark libadwaita color overlays automatically, with optional per-user
 overrides at `~/.local/share/themes/<gtk-theme>/libadwaita/{light,dark}.css`.
 There is no app-specific theme selector or palette file. Both settings windows
 include an **About** button.
+
+Selecting a supported theme with the Quick Theme Switcher extension—or
+changing `gtk-theme` or `color-scheme` another way—updates the open window
+without a restart. There is no per-app switch to enable. See
+[App theme integration](https://github.com/jonathonp3/sirius-os-themes/blob/main/docs/app-theme-integration.md)
+for the switch flow, bundled variants, and resolution order.
 
 ## Library reset and missing files
 
