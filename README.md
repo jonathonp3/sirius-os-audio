@@ -17,8 +17,8 @@ sirius-os-media/
 sirius-os-audio/
 ```
 
-Keep both repositories cloned side by side. The AppImage workflows check out
-both automatically.
+Keep both repositories cloned side by side. The AppImage and COPR workflows
+check out both automatically.
 
 **Status:** working desktop release (Rigel 0.1.x, Bellatrix 0.2.x) under active daily-use testing.
 
@@ -56,7 +56,29 @@ both automatically.
 - Follows the system GTK theme and color scheme, including bundled Sweet and Space-dark overlays
 - Rigel window size as a percentage of the primary monitor
 
-## Install the AppImage
+## Install
+
+### COPR RPM (Wolf-OS)
+
+Rigel and Bellatrix are available as `sirius-os-rigel` and
+`sirius-os-bellatrix` from COPR:
+
+```bash
+sudo curl -Lo /etc/yum.repos.d/_copr_jonathonp3-sirius-os.repo \
+  "https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/repo/fedora-$(rpm -E %fedora)/jonathonp3-sirius-os-fedora-$(rpm -E %fedora).repo"
+sudo rpm-ostree install sirius-os-rigel sirius-os-bellatrix
+sudo systemctl reboot
+```
+
+Each package includes the shared `sirius-audio` daemon and a launcher that
+starts it when needed, so either app can be installed independently. When both
+are installed, they use the same user data directory and daemon socket.
+
+Release tags are `rigel-v<version>` and `bellatrix-v<version>`; pushing a tag
+builds an SRPM with vendored Cargo dependencies, submits it to COPR, and
+attaches it to a draft GitHub release.
+
+### AppImage
 
 Gearlever is the supported way to install and update Rigel and Bellatrix. See
 [docs/gearlever-releases.md](docs/gearlever-releases.md) for the release

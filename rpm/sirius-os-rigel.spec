@@ -1,0 +1,108 @@
+%global debug_package %{nil}
+
+%global _rigel_source_version @RIGEL_VERSION@
+%global _rigel_rpm_version %(echo %{_rigel_source_version} | tr '-' '.')
+
+Name:           sirius-os-rigel
+Version:        %{_rigel_rpm_version}
+Release:        1%{?dist}
+Summary:        Music player for Sirius OS
+License:        MIT
+URL:            https://github.com/jonathonp3/sirius-os-audio
+BuildArch:      x86_64
+
+BuildRequires:  cargo
+BuildRequires:  rust
+BuildRequires:  gcc
+BuildRequires:  gcc-c++
+BuildRequires:  make
+BuildRequires:  binutils
+BuildRequires:  pkgconf-pkg-config
+BuildRequires:  gtk4-devel
+BuildRequires:  libadwaita-devel
+BuildRequires:  alsa-lib-devel
+BuildRequires:  libxkbcommon-devel
+BuildRequires:  wayland-devel
+BuildRequires:  libX11-devel
+BuildRequires:  libXcursor-devel
+BuildRequires:  libXi-devel
+BuildRequires:  libXrandr-devel
+BuildRequires:  mesa-libGL-devel
+
+Requires:       gtk4
+Requires:       libadwaita
+Requires:       alsa-lib
+
+Source0:        sirius-os-rigel-%{_rigel_source_version}.tar.gz
+Source1:        sirius-os-rigel-%{_rigel_source_version}-vendor.tar.xz
+
+%description
+Rigel is the GTK4 and libadwaita music player for Sirius OS. It provides
+transport controls, now playing, library browsing, playlists, MPRIS, and a
+system tray.
+
+This package includes the Rigel application, the shared Sirius Audio engine
+daemon, a launcher that starts the daemon when needed, desktop entry, icons,
+AppStream metadata, license, and README.
+
+%prep
+%setup -q -n sirius-os-rigel-%{_rigel_source_version}
+cd sirius-os-audio
+tar -xJf %{SOURCE1}
+mkdir -p .cargo
+cat > .cargo/config.toml <<'EOF'
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+EOF
+
+%build
+cd sirius-os-audio
+export CARGO_NET_OFFLINE=true
+cargo build --release --locked --offline -p rigel -p sirius-audio-engine
+
+%install
+install -Dpm0755 sirius-os-audio/target/release/rigel \
+  %{buildroot}%{_libexecdir}/sirius-audio-rigel/rigel
+install -Dpm0755 sirius-os-audio/target/release/sirius-audio \
+  %{buildroot}%{_libexecdir}/sirius-audio-rigel/sirius-audio
+install -Dpm0755 sirius-os-audio/packaging/rigel-rpm-launcher.sh \
+  %{buildroot}%{_bindir}/rigel
+
+install -Dpm0644 sirius-os-audio/apps/rigel/packaging/org.siriusos.Rigel.desktop \
+  %{buildroot}%{_datadir}/applications/org.siriusos.Rigel.desktop
+install -Dpm0644 sirius-os-audio/apps/rigel/packaging/org.siriusos.Rigel.svg \
+  %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.siriusos.Rigel.svg
+install -Dpm0644 sirius-os-audio/apps/rigel/packaging/org.siriusos.Rigel.png \
+  %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/org.siriusos.Rigel.png
+install -Dpm0644 sirius-os-audio/apps/rigel/packaging/org.siriusos.Rigel.metainfo.xml \
+  %{buildroot}%{_datadir}/metainfo/org.siriusos.Rigel.metainfo.xml
+
+%post
+update-desktop-database -q %{_datadir}/applications 2>/dev/null || :
+gtk-update-icon-cache -q %{_datadir}/icons/hicolor 2>/dev/null || :
+appstreamcli refresh-cache --force 2>/dev/null || :
+
+%postun
+update-desktop-database -q %{_datadir}/applications 2>/dev/null || :
+gtk-update-icon-cache -q %{_datadir}/icons/hicolor 2>/dev/null || :
+appstreamcli refresh-cache --force 2>/dev/null || :
+
+%files
+%{_bindir}/rigel
+%{_libexecdir}/sirius-audio-rigel/rigel
+%{_libexecdir}/sirius-audio-rigel/sirius-audio
+%{_datadir}/applications/org.siriusos.Rigel.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.siriusos.Rigel.svg
+%{_datadir}/icons/hicolor/256x256/apps/org.siriusos.Rigel.png
+%{_datadir}/metainfo/org.siriusos.Rigel.metainfo.xml
+%license sirius-os-audio/LICENSE
+%doc sirius-os-audio/README.md
+
+%changelog
+* Thu Dec 31 2026 Jonathon P <jonathon@sirius-os> - 0.1.52-1
+- Add the initial COPR RPM for Rigel.
+- Build with vendored Cargo dependencies for offline COPR builds.
+- Include the shared audio-engine daemon and a launcher for it.

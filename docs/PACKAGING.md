@@ -1,8 +1,9 @@
-# AppImage packaging and release rules
+# Packaging and release rules
 
 These rules are the same contract as `sirius-os-harness`: source, bump, push,
-CI builds, publish to one `latest` release, users update with Gearlever. There
-is no Flatpak build and no local AppImage step.
+CI builds, publish to one `latest` release, users update with Gearlever. COPR
+RPMs are built from app-specific tags. There is no Flatpak build and no local
+AppImage step.
 
 ## The only supported path
 
@@ -39,7 +40,7 @@ consolidated release, `releases/tag/latest`.
 7. **Verify from the published artifact, not the build log.** Download the
    AppImage, extract it, and confirm the change is inside.
 
-8. **No Flatpak.** Distribution is AppImage only.
+8. **No Flatpak.** Distribution is COPR RPM and AppImage.
 
 ## Artifact names
 
@@ -53,6 +54,27 @@ App IDs: `org.siriusos.Rigel`, `org.siriusos.Bellatrix`.
 The engine binary `sirius-audio` is bundled inside each AppImage (for example
 `usr/lib/sirius-audio/sirius-audio`). It is not a separate AppImage and is not
 installed system-wide.
+
+## COPR RPMs
+
+The COPR packages are:
+
+- `sirius-os-rigel` (`rigel-v<version>`)
+- `sirius-os-bellatrix` (`bellatrix-v<version>`)
+
+Each RPM bundles its own copy of the shared `sirius-audio` daemon under
+`/usr/libexec/sirius-audio-<app>/` and installs a launcher at
+`/usr/bin/<app>`. That matches the AppImage, where each app carries the engine
+beside its own binary.
+
+The workflows are:
+
+- `.github/workflows/rigel-copr.yml`
+- `.github/workflows/bellatrix-copr.yml`
+
+Both check out the sibling `sirius-os-media` repository, build an SRPM with
+vendored Cargo dependencies, submit it to COPR, and attach it to the
+version-tagged GitHub release.
 
 ## Workflows
 
