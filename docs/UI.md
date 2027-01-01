@@ -41,7 +41,8 @@ Rules:
 
 ## Track table
 
-- Rigel’s track list uses **Title, Genre, Artist, Album, Time** columns.
+- Rigel’s track list uses **Title, Genre, Artist, Album, Time** columns plus a
+  Like column.
 - Bellatrix uses the same table in Library, Playlist and Queue, with
   **Title, Genre, Artist, Album, Year, Time**, the 40px artwork thumbnail and a
   Like star.
@@ -52,8 +53,8 @@ Rules:
   queue when you switch between the two views. Sorting Bellatrix’s Playlist or
   Queue table reorders that stored order; Library sorting only affects the
   view.
-- Bellatrix’s pinned **Liked Songs** smart view uses the same table and filters
-  the library to persistently liked tracks.
+- Bellatrix’s pinned **Liked Songs** smart view and Rigel’s Liked Songs smart
+  playlist use the same table/filter and show only persistently liked tracks.
 - Track cells use the GNOME system font at 11pt with normal weight, matching
   Rhythmbox’s readable list typography. Do not apply the larger now-playing
   title sizes or bold weights to table rows.

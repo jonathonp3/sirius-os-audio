@@ -102,6 +102,11 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc sirius-os-audio/README.md
 
 %changelog
+* Fri Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.57-1
+- Add a persistent Like column to Rigel's track tables.
+- Add a smart Liked Songs playlist with a header shortcut and a Playlists
+  entry; like toggles update the smart view immediately.
+
 * Fri Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.56-1
 - Keep the shared audio daemon alive when another Sirius Audio client remains
   connected as Rigel quits.

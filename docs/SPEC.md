@@ -205,12 +205,16 @@ metadata lookup, tag presets, lyrics editing, undo and audio-file backups in v1.
 ### Rigel (GTK4 player)
 
 - Header: fixed 280 px now-playing art, title/artist, play/pause,
-  previous/next, seek, volume.
+  previous/next, seek, volume, Library/Playlists navigation and a Liked Songs
+  shortcut.
 - Track table: Title, Genre, Artist, Album and Time columns; every header
   toggles sorting when clicked; Album sorts by album, disc and track number.
   Sorting Up next reorders the real queue; library sort state is separate.
   Rows use the GNOME system font at 11pt normal weight and fill the available
-  width.
+  width. A persistent Like star column toggles per-track likes.
+- Liked Songs is a smart playlist in the Playlists view and header shortcut;
+  toggling a star updates it immediately. The smart view can be sorted and
+  played like a playlist.
 - Queue drawer: reorder/remove, save queue as playlist, load playlist.
 - Output-device picker.
 - MPRIS/media keys; remembers window size.

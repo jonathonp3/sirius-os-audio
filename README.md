@@ -22,12 +22,13 @@ check out both automatically.
 
 **Status:** working desktop release (Rigel 0.1.x, Bellatrix 0.2.x) under active daily-use testing.
 
-**Download:** [Rigel 0.1.56 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Rigel-0.1.56.AppImage) · [Bellatrix 0.2.23 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Bellatrix-0.2.23.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest)
+**Download:** [Rigel 0.1.57 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Rigel-0.1.57.AppImage) · [Bellatrix 0.2.23 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Bellatrix-0.2.23.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest)
 
 Bellatrix 0.2.23 adds smart Liked Songs and the shared table across Library,
-Playlist and Queue. Rigel 0.1.56 refreshes the bundled audio engine with the
-same schema v2 likes support and keeps the shared daemon alive while another
-Sirius Audio app is still connected.
+Playlist and Queue. Rigel 0.1.57 adds the Liked Songs smart playlist and Like
+stars, and bundles the updated audio engine with schema v2 likes support and
+the guard that keeps the shared daemon alive while another Sirius Audio app is
+still connected.
 
 ## Screenshots
 
@@ -49,9 +50,9 @@ Sirius Audio app is still connected.
 - Matching multi-selection in the library and playlists
 - GNOME-native icon-only header, transport, sidebar and action controls with native dialogs and About windows
 - Rigel now-playing artwork normalized to a fixed 280×280 square, with a thinner compact transport dock
-- Rhythmbox-style track table in Rigel: Title, Genre, Artist, Album and Time columns, click-to-sort headers and readable system-font rows
+- Rhythmbox-style track table in Rigel: Title, Genre, Artist, Album and Time columns, a persistent Like column, click-to-sort headers and readable system-font rows
 - Same Rhythmbox-style table in Bellatrix Library, Playlist and Queue, plus Year, 40px album art and a Like column with click-to-sort headers
-- Smart Liked Songs in Bellatrix: persistent per-track star toggles, a pinned sidebar view, and a live liked count
+- Smart Liked Songs in Bellatrix and Rigel: persistent per-track star toggles, pinned smart playlist views, and live counts
 - Optional Bellatrix checkbox mode, hidden by default and enabled from the sidebar
 - Window-size percentage settings in Bellatrix and Rigel, 80–120% with 100% default
 - Drag playlist entries to reorder them
@@ -100,7 +101,7 @@ https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest
 You need both files if you want both apps:
 
 ```text
-Rigel-0.1.56.AppImage
+Rigel-0.1.57.AppImage
 Bellatrix-0.2.23.AppImage
 ```
 
@@ -125,7 +126,7 @@ files from the latest release. Put them in `~/Applications`.
 
 ```bash
 cd ~/Applications
-sha256sum -c Rigel-0.1.56.AppImage.sha256
+sha256sum -c Rigel-0.1.57.AppImage.sha256
 sha256sum -c Bellatrix-0.2.23.AppImage.sha256
 ```
 
@@ -134,14 +135,14 @@ Both commands should print `OK`.
 ### 3. Make them executable
 
 ```bash
-chmod +x ~/Applications/Rigel-0.1.56.AppImage
+chmod +x ~/Applications/Rigel-0.1.57.AppImage
 chmod +x ~/Applications/Bellatrix-0.2.23.AppImage
 ```
 
 ### 4. Run
 
 ```bash
-~/Applications/Rigel-0.1.56.AppImage
+~/Applications/Rigel-0.1.57.AppImage
 ~/Applications/Bellatrix-0.2.23.AppImage
 ```
 
@@ -161,7 +162,7 @@ For each app, for example Rigel:
 
 1. Open **Gearlever**.
 2. Choose **Add AppImage** / **Install**.
-3. Select `~/Applications/Rigel-0.1.56.AppImage`.
+3. Select `~/Applications/Rigel-0.1.57.AppImage`.
 4. Turn on integration when prompted.
 5. Repeat with `Bellatrix-0.2.23.AppImage`.
 
@@ -191,7 +192,7 @@ recorded version and breaks updates. See
 If an AppImage says it cannot mount, try:
 
 ```bash
-./Rigel-0.1.56.AppImage --appimage-extract-and-run
+./Rigel-0.1.57.AppImage --appimage-extract-and-run
 ```
 
 That extracts the AppImage to a temporary directory and runs it without FUSE.

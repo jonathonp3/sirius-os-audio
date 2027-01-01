@@ -22,6 +22,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.57" date="2027-01-01">
+      <description><p>Add persistent Like stars to the track tables and a smart Liked Songs playlist with a header shortcut and Playlists entry. Liking or unliking a track updates the smart view immediately.</p></description>
+    </release>
     <release version="0.1.56" date="2027-01-01">
       <description><p>Keep the shared audio daemon alive when another Sirius Audio client remains connected as Rigel quits.</p></description>
     </release>

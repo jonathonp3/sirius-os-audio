@@ -16,7 +16,8 @@ use libadwaita::prelude::*;
 use sirius_audio_client::Client;
 use sirius_audio_protocol::library::{
     AddRootParams, ArtParams, ArtResult, DeleteTracksParams, DeleteTracksResult,
-    LibraryRootsResult, RemoveRootParams, TagFields, UpdateTagsParams, UpdateTagsResult,
+    LibraryRootsResult, LikedParams, LikedResult, RemoveRootParams, SetLikedParams, TagFields,
+    UpdateTagsParams, UpdateTagsResult,
 };
 use sirius_audio_protocol::methods::{SearchParams, SearchResult, Track};
 use sirius_audio_protocol::player::{
@@ -239,6 +240,7 @@ enum RowView {
     Library,
     Playlist,
     Queue,
+    Liked,
 }
 
 #[derive(Clone)]
@@ -262,6 +264,8 @@ struct State {
     playlists: Vec<PlaylistSummary>,
     show_library: bool,
     show_playlists: bool,
+    show_liked: bool,
+    liked: HashSet<i64>,
     playlist_name: Option<String>,
     playlist_id: Option<i64>,
     playlist_entries: Vec<PlaylistEntry>,
@@ -340,6 +344,7 @@ fn build_ui(app: &adw::Application) {
             return;
         }
     };
+    let liked = load_liked(&client).unwrap_or_default();
     mpris::spawn(client.clone());
     let (tray_sender, tray_receiver) = std::sync::mpsc::channel();
     sirius_audio_tray::spawn(
@@ -360,6 +365,8 @@ fn build_ui(app: &adw::Application) {
         playlists: Vec::new(),
         show_library: false,
         show_playlists: false,
+        show_liked: false,
+        liked,
         playlist_name: None,
         playlist_id: None,
         playlist_entries: Vec::new(),
@@ -623,9 +630,12 @@ fn build_ui(app: &adw::Application) {
     header.set_title_widget(Some(&title_widget));
     let library_button = gtk::Button::from_icon_name("folder-music-symbolic");
     library_button.set_tooltip_text(Some("Library"));
+    let liked_button = gtk::Button::from_icon_name("starred-symbolic");
+    liked_button.set_tooltip_text(Some("Liked Songs"));
     let settings_button = gtk::Button::from_icon_name("emblem-system-symbolic");
     settings_button.set_tooltip_text(Some("Settings"));
     header.pack_start(&library_button);
+    header.pack_start(&liked_button);
     header.pack_end(&settings_button);
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
@@ -705,6 +715,12 @@ fn build_ui(app: &adw::Application) {
     install_track_columns(&ui, &state);
     refresh(&ui, &state);
 
+    let liked_button_state = state.clone();
+    let liked_button_ui = ui.clone();
+    liked_button.connect_clicked(move |_| {
+        open_liked_songs(&liked_button_ui, &liked_button_state);
+    });
+
     let button_state = state.clone();
     let button_ui = ui.clone();
     library_button.connect_clicked(move |_| {
@@ -719,6 +735,7 @@ fn build_ui(app: &adw::Application) {
                 state.show_library = true;
                 state.show_playlists = false;
             }
+            state.show_liked = false;
             state.playlist_name = None;
             state.playlist_id = None;
             state.playlist_entries.clear();
@@ -836,6 +853,9 @@ fn install_css() {
     .track-row:hover { background-color: alpha(@accent_bg_color, 0.08); }
     .track-row.selected { background-color: alpha(@accent_bg_color, 0.25); }
     .track-cell { font-size: 11pt; font-weight: 400; }
+    .playlist-button { padding: 0; background: transparent; }
+    .like-button { min-width: 24px; min-height: 24px; padding: 0; color: alpha(@window_fg_color, 0.45); }
+    .like-button.liked { color: @accent_color; }
     popover.sirius-menu { background: transparent; }
     popover.sirius-menu > contents { background-color: @popover_bg_color; color: @popover_fg_color; border: 1px solid alpha(@window_fg_color, 0.15); border-radius: 10px; box-shadow: 0 6px 20px alpha(#000000, 0.35); padding: 6px; }
     .context-menu { background-color: @popover_bg_color; color: @popover_fg_color; border-radius: 8px; padding: 0; }
@@ -1004,6 +1024,7 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
             state.current = None;
             state.show_library = true;
             state.show_playlists = false;
+            state.show_liked = false;
             state.playlist_name = None;
             state.playlist_id = None;
             state.playlist_entries.clear();
@@ -1388,6 +1409,7 @@ fn wire_queue_actions(
             let mut state = s.borrow_mut();
             state.show_library = true;
             state.show_playlists = false;
+            state.show_liked = false;
             state.playlist_name = None;
             state.playlist_id = None;
             state.playlist_entries.clear();
@@ -1557,6 +1579,7 @@ fn wire_events(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, window: adw::Application
                     set_status(&u, &format!("Library {state_text}"));
                     if state_text == "complete" || state_text == "failed" {
                         s.borrow_mut().show_library = true;
+                        s.borrow_mut().show_liked = false;
                         refresh(&u, &s);
                     }
                 }
@@ -1573,6 +1596,9 @@ fn wire_events(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, window: adw::Application
 
 fn refresh(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let client = state.borrow().client.clone();
+    if let Ok(liked) = load_liked(&client) {
+        state.borrow_mut().liked = liked;
+    }
     let result: Result<QueueGetResult, _> = client.call("queue.get", &EmptyParams {});
     let player: Result<PlayerStateResult, _> = client.call("player.state", &PlayerStateParams {});
     if let Ok(player) = player {
@@ -1608,6 +1634,105 @@ fn refresh(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     }
     if let Err(error) = client.call::<serde_json::Value>("system.status", &EmptyParams {}) {
         set_status(ui, &format!("{error}"));
+    }
+}
+
+fn load_liked(client: &Client) -> Result<HashSet<i64>, String> {
+    let result = client
+        .call::<LikedResult>("library.liked", &LikedParams {})
+        .map_err(|error| error.to_string())?;
+    Ok(result.track_ids.into_iter().collect())
+}
+
+fn load_liked_tracks(client: &Client, liked: &HashSet<i64>) -> Result<Vec<Track>, String> {
+    let mut tracks = Vec::new();
+    let mut offset = 0;
+    loop {
+        let result = client
+            .call::<SearchResult>(
+                "library.search",
+                &SearchParams {
+                    query: String::new(),
+                    limit: Some(500),
+                    offset: Some(offset),
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        let total = result.total;
+        let received = result.tracks.len() as i64;
+        tracks.extend(
+            result
+                .tracks
+                .into_iter()
+                .filter(|track| liked.contains(&track.id)),
+        );
+        offset += 500;
+        if received == 0 || offset >= total {
+            break;
+        }
+    }
+    Ok(tracks)
+}
+
+fn open_liked_songs(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let client = state.borrow().client.clone();
+    let liked = match load_liked(&client) {
+        Ok(liked) => liked,
+        Err(error) => {
+            set_status(ui, &format!("Could not load Liked Songs: {error}"));
+            return;
+        }
+    };
+    let tracks = match load_liked_tracks(&client, &liked) {
+        Ok(tracks) => tracks,
+        Err(error) => {
+            set_status(ui, &format!("Could not load Liked Songs: {error}"));
+            return;
+        }
+    };
+    {
+        let mut st = state.borrow_mut();
+        st.liked = liked;
+        st.library = tracks;
+        st.show_liked = true;
+        st.show_library = true;
+        st.show_playlists = false;
+        st.playlist_name = Some("Liked Songs".into());
+        st.playlist_id = None;
+        st.playlist_entries.clear();
+        st.selected.clear();
+    }
+    render_list(ui, state);
+}
+
+fn toggle_liked(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_id: i64, liked: bool) {
+    let client = state.borrow().client.clone();
+    match client.call::<LikedResult>(
+        "library.set_liked",
+        &SetLikedParams {
+            track_ids: vec![track_id],
+            liked,
+        },
+    ) {
+        Ok(result) => {
+            {
+                let mut st = state.borrow_mut();
+                st.liked = result.track_ids.into_iter().collect();
+                if st.show_liked && !liked {
+                    st.library.retain(|track| track.id != track_id);
+                }
+            }
+            render_list(ui, state);
+            set_status(
+                ui,
+                if liked {
+                    "Added to Liked Songs"
+                } else {
+                    "Removed from Liked Songs"
+                },
+            );
+        }
+        Err(error) => set_status(ui, &format!("Could not update Liked Songs: {error}")),
     }
 }
 
@@ -1750,6 +1875,8 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         let state = state.borrow();
         if state.show_playlists {
             (Vec::new(), "Playlists".to_string(), true)
+        } else if state.show_liked {
+            (state.library.clone(), "Liked Songs".to_string(), false)
         } else if state.show_library || state.queue.is_empty() {
             (
                 state.library.clone(),
@@ -1777,6 +1904,28 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         while let Some(child) = ui.playlist_list.first_child() {
             ui.playlist_list.remove(&child);
         }
+        let liked_count = state.borrow().liked.len();
+        let liked_row = gtk::ListBoxRow::new();
+        liked_row.add_css_class("track-row");
+        let liked_content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        liked_content.append(&gtk::Image::from_icon_name("starred-symbolic"));
+        let liked_label = gtk::Label::new(Some(&format!("Liked Songs ({liked_count})")));
+        liked_label.set_xalign(0.0);
+        liked_label.add_css_class("track-cell");
+        liked_content.append(&liked_label);
+        let liked_button = gtk::Button::new();
+        liked_button.add_css_class("flat");
+        liked_button.add_css_class("playlist-button");
+        liked_button.set_hexpand(true);
+        liked_button.set_halign(gtk::Align::Fill);
+        liked_button.set_child(Some(&liked_content));
+        liked_row.set_child(Some(&liked_button));
+        let liked_state = state.clone();
+        let liked_ui = ui.clone();
+        liked_button.connect_clicked(move |_| {
+            open_liked_songs(&liked_ui, &liked_state);
+        });
+        ui.playlist_list.append(&liked_row);
         for playlist in playlists {
             let row = gtk::ListBoxRow::new();
             row.add_css_class("track-row");
@@ -1997,6 +2146,7 @@ fn install_track_columns(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             false,
             64,
         ),
+        make_like_column(ui, state),
     ] {
         ui.track_view.append_column(&column);
     }
@@ -2118,6 +2268,98 @@ fn make_track_column(
     column
 }
 
+fn make_like_column(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+) -> gtk::ColumnViewColumn {
+    let factory = gtk::SignalListItemFactory::new();
+    let setup_ui = ui.clone();
+    let setup_state = state.clone();
+    factory.connect_setup(move |_, object| {
+        let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let button = gtk::Button::new();
+        button.add_css_class("flat");
+        button.add_css_class("like-button");
+        button.set_halign(gtk::Align::Center);
+        button.set_valign(gtk::Align::Center);
+        button.set_size_request(28, -1);
+        let click_ui = setup_ui.clone();
+        let click_state = setup_state.clone();
+        button.connect_clicked(move |button| {
+            let name = button.widget_name();
+            let Some(track_id) = name
+                .strip_prefix("track:")
+                .and_then(|value| value.parse::<i64>().ok())
+            else {
+                return;
+            };
+            let liked = !click_state.borrow().liked.contains(&track_id);
+            toggle_liked(&click_ui, &click_state, track_id, liked);
+        });
+        let secondary = gtk::GestureClick::new();
+        secondary.set_button(gdk::BUTTON_SECONDARY);
+        let menu_ui = setup_ui.clone();
+        let menu_state = setup_state.clone();
+        secondary.connect_pressed(move |gesture, _, x, y| {
+            let Some(widget) = gesture.widget() else {
+                return;
+            };
+            let name = widget.widget_name();
+            let Some(track_id) = name
+                .strip_prefix("track:")
+                .and_then(|value| value.parse::<i64>().ok())
+            else {
+                return;
+            };
+            select_track_for_context(&menu_ui, &menu_state, track_id);
+            show_track_context_menu(&menu_ui, &menu_state, &widget, x, y, track_id);
+        });
+        button.add_controller(secondary);
+        list_item.set_child(Some(&button));
+    });
+    let bind_state = state.clone();
+    factory.connect_bind(move |_, object| {
+        let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let Some(item) = list_item.item() else {
+            return;
+        };
+        let Some(track) = track_from_object(&item) else {
+            return;
+        };
+        let Some(child) = list_item.child() else {
+            return;
+        };
+        let Ok(button) = child.downcast::<gtk::Button>() else {
+            return;
+        };
+        let liked = bind_state.borrow().liked.contains(&track.id);
+        button.set_widget_name(&format!("track:{}", track.id));
+        button.set_icon_name(if liked {
+            "starred-symbolic"
+        } else {
+            "non-starred-symbolic"
+        });
+        button.set_tooltip_text(Some(if liked {
+            "Remove from Liked Songs"
+        } else {
+            "Add to Liked Songs"
+        }));
+        if liked {
+            button.add_css_class("liked");
+        } else {
+            button.remove_css_class("liked");
+        }
+    });
+    let column = gtk::ColumnViewColumn::new(Some("Like"), Some(factory));
+    column.set_resizable(false);
+    column.set_fixed_width(52);
+    column
+}
+
 fn display_text(value: Option<&str>, fallback: &str) -> String {
     value
         .map(str::trim)
@@ -2221,7 +2463,9 @@ fn track_sort_time(a: &Track, b: &Track) -> Ordering {
 
 fn row_view(state: &State) -> RowView {
     if state.show_library {
-        if state.playlist_id.is_some() {
+        if state.show_liked {
+            RowView::Liked
+        } else if state.playlist_id.is_some() {
             RowView::Playlist
         } else {
             RowView::Library
@@ -2236,7 +2480,7 @@ fn row_view(state: &State) -> RowView {
 fn visible_tracks(state: &State) -> Vec<Track> {
     match row_view(state) {
         RowView::Queue => state.queue.iter().map(|item| item.track.clone()).collect(),
-        RowView::Library | RowView::Playlist => state.library.clone(),
+        RowView::Library | RowView::Playlist | RowView::Liked => state.library.clone(),
     }
 }
 
@@ -2283,11 +2527,33 @@ fn context_track_ids(state: &Rc<RefCell<State>>, track_id: i64) -> Vec<i64> {
 
 fn reload_view_tracks(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let client = state.borrow().client.clone();
-    let (show_library, playlist_id, query) = {
+    let (show_library, show_liked, playlist_id, query) = {
         let st = state.borrow();
-        (st.show_library, st.playlist_id, st.search_query.clone())
+        (
+            st.show_library,
+            st.show_liked,
+            st.playlist_id,
+            st.search_query.clone(),
+        )
     };
     if show_library {
+        if show_liked {
+            let liked = state.borrow().liked.clone();
+            match load_liked_tracks(&client, &liked) {
+                Ok(tracks) => {
+                    let mut st = state.borrow_mut();
+                    st.library = tracks;
+                    st.playlist_name = Some("Liked Songs".into());
+                    st.playlist_id = None;
+                    st.playlist_entries.clear();
+                    return;
+                }
+                Err(error) => {
+                    set_status(ui, &format!("Could not load Liked Songs: {error}"));
+                    return;
+                }
+            }
+        }
         if let Some(playlist_id) = playlist_id {
             match client
                 .call::<PlaylistGetResult>("playlist.get", &PlaylistGetParams { id: playlist_id })
@@ -2348,6 +2614,7 @@ fn run_library_search(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, query: &str) {
                 st.library = result.tracks;
                 st.show_library = true;
                 st.show_playlists = false;
+                st.show_liked = false;
                 st.playlist_name = None;
                 st.playlist_id = None;
                 st.playlist_entries.clear();
@@ -2377,6 +2644,7 @@ fn open_playlist(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, playlist_id: i64) {
                 st.playlist_id = Some(playlist.id);
                 st.show_library = true;
                 st.show_playlists = false;
+                st.show_liked = false;
                 st.selected.clear();
             }
             render_list(ui, state);
@@ -2799,7 +3067,7 @@ fn show_track_context_menu(
             true,
             queue_entry_ids_for_tracks(&state.borrow(), &ids),
         ),
-        RowView::Library => (None, false, Vec::new()),
+        RowView::Library | RowView::Liked => (None, false, Vec::new()),
     };
     let mut groups: Vec<Vec<MenuAction>> = Vec::new();
     let mut playback: Vec<MenuAction> = Vec::new();
@@ -2870,7 +3138,7 @@ fn show_track_context_menu(
     }
     {
         let paste_label = match view {
-            RowView::Library => {
+            RowView::Library | RowView::Liked => {
                 let st = state.borrow();
                 match paste_target.and_then(|id| {
                     st.playlists
@@ -2887,7 +3155,7 @@ fn show_track_context_menu(
         };
         let enabled = can_paste
             && match view {
-                RowView::Library => paste_target.is_some(),
+                RowView::Library | RowView::Liked => paste_target.is_some(),
                 RowView::Playlist => playlist_id.is_some(),
                 RowView::Queue => true,
             };
@@ -2897,7 +3165,7 @@ fn show_track_context_menu(
                 let s = state.clone();
                 Box::new(move || paste_clipboard_into_queue(&u, &s))
             }
-            RowView::Library => {
+            RowView::Library | RowView::Liked => {
                 let u = ui.clone();
                 let s = state.clone();
                 Box::new(move || {
@@ -2922,7 +3190,7 @@ fn show_track_context_menu(
     let mut manage: Vec<MenuAction> = Vec::new();
     {
         let (label, enabled, action): (String, bool, Box<dyn Fn()>) = match view {
-            RowView::Library => {
+            RowView::Library | RowView::Liked => {
                 let u = ui.clone();
                 let s = state.clone();
                 let ids = ids.clone();
