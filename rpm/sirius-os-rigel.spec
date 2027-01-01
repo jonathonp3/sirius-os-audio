@@ -102,6 +102,11 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc sirius-os-audio/README.md
 
 %changelog
+* Thu Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.53-1
+- Normalize now-playing album art to a fixed 280×280 square, independent of
+  source image resolution.
+- Thin the transport dock and tighten the compact Rigel layout.
+
 * Thu Dec 31 2026 Jonathon P <jonathon@sirius-os> - 0.1.52-1
 - Add the initial COPR RPM for Rigel.
 - Build with vendored Cargo dependencies for offline COPR builds.

@@ -115,8 +115,8 @@ and a real fallback.
 
 - Source priority: embedded front cover, then `cover.*`, `folder.*`, `front.*`
   or `album.*` in the track's folder.
-- Square cover-crop; never stretch or distort. Do not upscale beyond the source
-  resolution; center the native-size image on a neutral surface instead.
+- Square cover-crop; never stretch or distort. Normalize the display image to
+  the fixed now-playing square; keep the original source in the cache.
 - Neutral art-sized placeholder when no art exists; no generic tiny icon and
   no layout jump.
 - Loading placeholder occupies the same box, so the layout does not jump.
@@ -124,13 +124,12 @@ and a real fallback.
 
   | Surface | Minimum | Target | Maximum |
   | --- | ---: | ---: | ---: |
-  | Rigel now playing (desktop) | 240 px | 280 px | 320 px |
-  | Rigel now playing (narrow) | 180 px | 200 px | 240 px |
+  | Rigel now playing | 280 px | 280 px | 280 px |
   | Bellatrix compact player-bar cover | 64 px | 80 px | 80 px |
   | Bellatrix table/list rows (thumbnails only) | 40 px | 40 px | 48 px |
 
-- Art may occupy at most ~35% of the window width; it must never push transport
-  controls off-screen.
+- Rigel's now-playing art is fixed at 280 px; source resolution and window size
+  do not change the cover slot.
 - Render at `logical_size × scale_factor`; cache textures by art hash and size.
 
 ### Playback and queue
@@ -202,7 +201,7 @@ metadata lookup, tag presets, lyrics editing, undo and audio-file backups in v1.
 
 ### Rigel (GTK4 player)
 
-- Header: large now-playing art (240–320 px), title/artist, play/pause,
+- Header: fixed 280 px now-playing art, title/artist, play/pause,
   previous/next, seek, volume.
 - Queue drawer: reorder/remove, save queue as playlist, load playlist.
 - Output-device picker.
@@ -260,11 +259,11 @@ The MVP is complete when all of these are true:
 7. The visualizer moves while audio plays and stops when paused.
 8. `cargo test --workspace` passes; the AppImages are built only by CI and
    published to `latest` with zsync and checksums.
-9. At 1280×800 and 1920×1080, Rigel's now-playing art is at least 240 logical
-   pixels (180 in the narrow layout); Bellatrix's compact player-bar art is
-   80 logical pixels in the original 85px bar and its row thumbnails are 40
-   logical pixels. No art is stretched, and missing art leaves row/bar sizes
-   stable.
+9. At 1280×800, 1920×1080, and the 520×520 minimum, Rigel's now-playing art is
+   exactly 280 logical pixels and source-resolution changes do not change the
+   layout. Bellatrix's compact player-bar art is 80 logical pixels in the
+   original 85px bar and its row thumbnails are 40 logical pixels. No art is
+   stretched, and missing art leaves row/bar sizes stable.
 10. Editing a FLAC's title/artist and front cover is visible in another player,
     the audio stream is unchanged, and the DB reflects the new values.
 11. A forced write failure (read-only file, invalid image, full disk) leaves the

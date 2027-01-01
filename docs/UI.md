@@ -21,8 +21,7 @@ texture.
 
 | Surface | Min | Target | Max |
 | --- | ---: | ---: | ---: |
-| Rigel now playing, desktop ≥ 900 px wide | 240 | 280 | 320 |
-| Rigel now playing, narrow < 900 px | 180 | 200 | 240 |
+| Rigel now playing | 280 | 280 | 280 |
 | Rigel queue row thumbnail | 40 | 44 | 48 |
 | Bellatrix compact player-bar cover | 64 | 80 | 80 |
 | Bellatrix table/queue/playlist thumbnail | 40 | 40 | 48 |
@@ -30,15 +29,15 @@ texture.
 
 Rules:
 
-- The now-playing image may occupy at most **35% of the window width**. At
-  1280 px that is 448 px, so the 320 px cap applies; at 800 px the narrow
-  layout applies and the image is ≤ 240 px.
-- The minimum wins over the 35% rule only if it still leaves room for the
-  transport controls; if it cannot, switch to the narrow layout.
+- Rigel’s now-playing art is fixed at **280×280 logical pixels** and does not
+  change with the window size. Center-crop the source cover to a square and
+  scale it to fill that slot.
+- Source resolution must not affect layout. Keep the original cached cover and
+  normalize the display copy only.
+- The now-playing block stays constrained to the cover width. Long titles
+  ellipsize instead of widening the left column.
 - Table and queue rows use small thumbnails **only** in rows. Never use a row
   thumbnail as the main now-playing image.
-- Do not scale art up beyond its source resolution. If a 300 px cover targets a
-  320 px box, render 300 px centered on the surface; do not blur or stretch it.
 
 ## Responsive layout
 
@@ -48,9 +47,11 @@ Breakpoints are guidance, not a framework requirement:
   content and a compact bottom player bar; there is no now-playing side panel.
 - **900–1199 px**: Bellatrix keeps the sidebar and content; table columns
   compress and the library title column ellipsizes.
-- **< 900 px**: below Bellatrix's supported minimum; Rigel stacks art above
-  controls. Do not shrink primary Rigel art below 160 px.
-- Minimum window: 720×520 for Rigel; 1060×680 for Bellatrix.
+- **< 840 px**: Rigel hides the queue and centers the now-playing block. The
+  volume row hides below 700 px.
+- Rigel’s transport dock stays compact (about 60 px) instead of scaling with
+  the cover.
+- Minimum window: 520×520 for Rigel; 1060×680 for Bellatrix.
 
 Do not full-bleed album art as a background. Do not animate it. A blurred
 backdrop is allowed only at low opacity and must not reduce text contrast.
@@ -81,14 +82,14 @@ Cache:
 
 ## GTK (Rigel)
 
-- Use `GtkPicture` with `content-fit = Cover` inside a square box with
-  `set_size_request`.
-- Set `can_shrink = false` for the primary art; let the window's minimum size
-  respect it.
+- Use a `GtkImage` with `pixel_size = 280` displaying a center-cropped square
+  source; normalize the source resolution before display.
+- Keep the now-playing frame fixed at 280×280; do not make the primary cover
+  responsive.
 - Apply CSS classes for the rounded corners and neutral surface; do not clip
   the source in a way that hides a large part of the cover.
-- Use `GdkTexture` at pixel size `logical * scale_factor`; do not pre-scale to
-  1×.
+- Use `GdkTexture` at pixel size `logical * scale_factor`; do not pre-scale the
+  cached cover to 1×.
 - The queue drawer uses a separate 40–48 px thumbnail renderer.
 
 ## GTK (Bellatrix)
@@ -113,16 +114,18 @@ Cache:
 
 Manual, outside the agent sandbox:
 
-1. At 1280×800 and 1920×1080, measure Rigel's now-playing art at least 240 px
-   and Bellatrix's compact player-bar cover at 80 px inside the original 85px
-   bar.
+1. At 1280×800, 1920×1080, and the 520×520 minimum, Rigel's now-playing art is
+   exactly 280 logical pixels; Bellatrix's compact player-bar cover is 80 px
+   inside the original 85px bar.
 2. Bellatrix row thumbnails are 40 px; there is no album grid in the GTK app.
 3. Load a non-square cover: it is center-cropped, not stretched.
-4. Load a 300 px cover into a 320 px slot: it is not blurry or enlarged.
+4. Load 150 px, 300 px, and 1000 px covers: all fill the same 280 px square
+   with center-cropping and no layout shift.
 5. Delete the cover: the neutral placeholder stays the same size and the
    layout does not move.
 6. Switch scale factor 1× → 2×: art stays sharp, not pixelated.
-7. A long album title does not overlap the art or push controls off-screen.
+7. A long album title ellipsizes and does not widen the now-playing column or
+   push controls off-screen.
 
 ## Tag editing dialog
 

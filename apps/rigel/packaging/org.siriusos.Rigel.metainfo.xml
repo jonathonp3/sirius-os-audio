@@ -5,6 +5,10 @@
   <project_license>MIT</project_license>
   <name>Rigel</name>
   <summary>Music player for Sirius Audio</summary>
+  <developer id="org.siriusos">
+    <name>Sirius</name>
+  </developer>
+  <url type="homepage">https://github.com/jonathonp3/sirius-os-audio</url>
   <description>
     <p>Rigel is the native GTK4 player for the Sirius Audio engine. It connects to the local daemon for playback, library access, queue state and artwork.</p>
   </description>
@@ -18,6 +22,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.53" date="2027-01-01">
+      <description><p>Normalize now-playing album art to a fixed 280×280 square, thin the transport dock, and tighten the player’s typography and compact layout.</p></description>
+    </release>
     <release version="0.1.52" date="2026-12-30">
       <description><p>Apply bundled Sweet and Space-dark libadwaita color overlays automatically and update them when GNOME’s theme or light/dark scheme changes.</p></description>
     </release>

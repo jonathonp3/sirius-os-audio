@@ -3,7 +3,7 @@ use gtk4::gdk;
 use gtk4::gio::prelude::ListModelExt;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -35,6 +35,7 @@ use sirius_audio_protocol::queue::{
 use sirius_audio_protocol::{EmptyParams, Event};
 
 const WINDOW_PERCENTAGES: [u32; 5] = [80, 90, 100, 110, 120];
+const NOW_PLAYING_ART_SIZE: i32 = 280;
 
 thread_local! {
     static CSS_PROVIDER: RefCell<Option<gtk::CssProvider>> =
@@ -279,7 +280,7 @@ struct State {
 
 struct Ui {
     window: adw::ApplicationWindow,
-    art: gtk::Picture,
+    art: gtk::Image,
     title: gtk::Label,
     artist: gtk::Label,
     album: gtk::Label,
@@ -421,14 +422,15 @@ fn build_ui(app: &adw::Application) {
     install_system_theme_matching();
     install_css();
     apply_theme_color_scheme();
-    let art = gtk::Picture::new();
-    art.set_content_fit(gtk::ContentFit::Cover);
-    art.set_can_shrink(true);
-    art.set_hexpand(true);
-    art.set_vexpand(true);
+    let art = gtk::Image::new();
+    art.set_pixel_size(NOW_PLAYING_ART_SIZE);
+    art.set_halign(gtk::Align::Center);
+    art.set_valign(gtk::Align::Center);
+    art.set_hexpand(false);
+    art.set_vexpand(false);
     art.add_css_class("album-art");
     let art_frame = gtk::AspectFrame::new(0.5, 0.5, 1.0, false);
-    art_frame.set_size_request(300, 300);
+    art_frame.set_size_request(NOW_PLAYING_ART_SIZE, NOW_PLAYING_ART_SIZE);
     art_frame.set_halign(gtk::Align::Center);
     art_frame.set_hexpand(false);
     art_frame.set_vexpand(false);
@@ -438,13 +440,18 @@ fn build_ui(app: &adw::Application) {
     title.add_css_class("track-title");
     title.set_xalign(0.0);
     title.set_wrap(true);
-    title.set_max_width_chars(32);
+    title.set_max_width_chars(20);
+    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     let artist = gtk::Label::new(None);
     artist.add_css_class("track-artist");
     artist.set_xalign(0.0);
+    artist.set_max_width_chars(28);
+    artist.set_ellipsize(gtk::pango::EllipsizeMode::End);
     let album = gtk::Label::new(None);
     album.add_css_class("track-album");
     album.set_xalign(0.0);
+    album.set_max_width_chars(28);
+    album.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
     let elapsed = gtk::Label::new(Some("0:00"));
     elapsed.add_css_class("time");
@@ -462,7 +469,7 @@ fn build_ui(app: &adw::Application) {
     play_button.add_css_class("play-button");
     let next = gtk::Button::from_icon_name("media-skip-forward-symbolic");
     next.add_css_class("transport");
-    let controls = gtk::Box::new(gtk::Orientation::Horizontal, 18);
+    let controls = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     controls.set_halign(gtk::Align::Center);
     controls.append(&prev);
     controls.append(&play_button);
@@ -477,14 +484,14 @@ fn build_ui(app: &adw::Application) {
     let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.01);
     volume.set_value(0.8);
     volume.set_draw_value(false);
-    volume.set_size_request(140, -1);
+    volume.set_size_request(110, -1);
     let volume_icon = gtk::Image::from_icon_name("audio-volume-medium-symbolic");
     let volume_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     volume_row.set_halign(gtk::Align::Center);
     volume_row.append(&volume_icon);
     volume_row.append(&volume);
 
-    let now_panel = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    let now_panel = gtk::Box::new(gtk::Orientation::Vertical, 8);
     now_panel.add_css_class("now-panel");
     now_panel.set_valign(gtk::Align::Start);
     now_panel.append(&art_frame);
@@ -606,24 +613,23 @@ fn build_ui(app: &adw::Application) {
     window.set_content(Some(&toolbar));
 
     let responsive_queue = right.clone();
-    let responsive_art = art_frame.clone();
+    let responsive_main_row = main_row.clone();
+    let responsive_volume = volume_row.clone();
     let responsive_window = window.clone();
     glib::timeout_add_local(Duration::from_millis(200), move || {
         let width = responsive_window.width();
-        let height = responsive_window.height();
-        if width <= 0 || height <= 0 {
+        if width <= 0 {
             return ControlFlow::Continue;
         }
         let compact = width < 840;
         responsive_queue.set_visible(!compact);
-        let horizontal = if compact {
-            width - 32
+        responsive_main_row.set_hexpand(!compact);
+        responsive_main_row.set_halign(if compact {
+            gtk::Align::Center
         } else {
-            360
-        };
-        let vertical = height - 250;
-        let art_size = horizontal.min(vertical).clamp(140, 360);
-        responsive_art.set_size_request(art_size, art_size);
+            gtk::Align::Fill
+        });
+        responsive_volume.set_visible(width >= 700);
         ControlFlow::Continue
     });
 
@@ -787,18 +793,18 @@ fn install_css() {
     window { background-color: @window_bg_color; color: @window_fg_color; }
     .now-panel { padding: 12px 16px; }
     .album-art { border-radius: 12px; background-color: @card_bg_color; }
-    .track-title { font-size: 24px; font-weight: 800; color: @window_fg_color; }
-    .track-artist { font-size: 16px; color: alpha(@window_fg_color, 0.7); }
-    .track-album { font-size: 14px; color: alpha(@window_fg_color, 0.55); }
+    .track-title { font-size: 22px; font-weight: 800; color: @window_fg_color; }
+    .track-artist { font-size: 14px; color: alpha(@window_fg_color, 0.7); }
+    .track-album { font-size: 13px; color: alpha(@window_fg_color, 0.55); }
     .time { font-size: 11px; color: alpha(@window_fg_color, 0.7); font-feature-settings: "tnum"; }
-    .transport { background: transparent; border: none; box-shadow: none; min-width: 42px; min-height: 42px; }
-    .play-button { min-width: 56px; min-height: 56px; border-radius: 28px; background-color: @accent_bg_color; color: @accent_fg_color; }
+    .transport { background: transparent; border: none; box-shadow: none; min-width: 34px; min-height: 34px; }
+    .play-button { min-width: 44px; min-height: 44px; border-radius: 22px; background-color: @accent_bg_color; color: @accent_fg_color; }
     .section-title { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: alpha(@window_fg_color, 0.65); }
     .dim { font-size: 11px; color: alpha(@window_fg_color, 0.55); }
     .status { font-size: 11px; color: alpha(@window_fg_color, 0.55); padding-top: 4px; }
     headerbar { background-color: @headerbar_bg_color; color: @headerbar_fg_color; border-bottom: 1px solid alpha(@window_fg_color, 0.15); box-shadow: none; }
     .queue-pane { background-color: transparent; border-left: 1px solid alpha(@window_fg_color, 0.15); padding: 18px 20px; }
-    .dock { background-color: transparent; border-top: 1px solid alpha(@window_fg_color, 0.15); padding: 10px 20px; }
+    .dock { background-color: transparent; border-top: 1px solid alpha(@window_fg_color, 0.15); padding: 4px 16px; }
     .track-list { background: transparent; }
     .track-row { padding: 8px 10px; border-radius: 8px; }
     .track-row:hover { background-color: alpha(@accent_bg_color, 0.08); }
@@ -1643,8 +1649,37 @@ fn load_art(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track: Option<&Track>) {
     if let Ok(art) = result {
         if let Some(path) = art.path {
             let path = PathBuf::from(path);
-            ui.art.set_filename(Some(&path));
+            if let Some(pixbuf) = square_cover_pixbuf(&path) {
+                let texture = gtk::gdk::Texture::for_pixbuf(&pixbuf);
+                ui.art.set_paintable(Some(&texture));
+            } else {
+                ui.art.clear();
+            }
+        } else {
+            ui.art.clear();
         }
+    } else {
+        ui.art.clear();
+    }
+}
+
+fn square_cover_pixbuf(path: &Path) -> Option<gtk::gdk_pixbuf::Pixbuf> {
+    let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_file(path).ok()?;
+    let width = pixbuf.width();
+    let height = pixbuf.height();
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let side = width.min(height);
+    if width == height {
+        Some(pixbuf)
+    } else {
+        Some(pixbuf.new_subpixbuf(
+            (width - side) / 2,
+            (height - side) / 2,
+            side,
+            side,
+        ))
     }
 }
 
@@ -3058,7 +3093,8 @@ fn format_time(ms: i64) -> String {
 
 #[cfg(test)]
 mod theme_overlay_tests {
-    use super::{bundled_theme, find_theme_directory_overlay_in};
+    use super::{bundled_theme, find_theme_directory_overlay_in, square_cover_pixbuf};
+    use gtk4::gdk_pixbuf;
     use std::path::PathBuf;
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -3090,6 +3126,20 @@ mod theme_overlay_tests {
         assert!(bundled_theme("Sweet", false).is_some());
         assert!(bundled_theme("Space-dark", false).is_some());
         assert!(bundled_theme("Not-A-Theme", true).is_none());
+    }
+
+    #[test]
+    fn album_art_is_center_cropped_to_a_square() {
+        let root = temp_dir("cover");
+        let path = root.join("cover.png");
+        let pixbuf = gdk_pixbuf::Pixbuf::new(gdk_pixbuf::Colorspace::Rgb, false, 8, 300, 200)
+            .expect("create test pixbuf");
+        pixbuf.savev(&path, "png", &[]).expect("save test cover");
+
+        let square = square_cover_pixbuf(&path).expect("square cover");
+        assert_eq!((square.width(), square.height()), (200, 200));
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
