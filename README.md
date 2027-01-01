@@ -22,12 +22,12 @@ check out both automatically.
 
 **Status:** working desktop release (Rigel 0.1.x, Bellatrix 0.2.x) under active daily-use testing.
 
-**Download:** [Rigel 0.1.55 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Rigel-0.1.55.AppImage) · [Bellatrix 0.2.22 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Bellatrix-0.2.22.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest)
+**Download:** [Rigel 0.1.56 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Rigel-0.1.56.AppImage) · [Bellatrix 0.2.23 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Bellatrix-0.2.23.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest)
 
-Bellatrix 0.2.22 adds smart Liked Songs and the shared table across Library,
-Playlist and Queue. Rigel 0.1.55 refreshes the bundled audio engine with the
-same schema v2 likes support, so the feature works regardless of which app
-starts the shared daemon.
+Bellatrix 0.2.23 adds smart Liked Songs and the shared table across Library,
+Playlist and Queue. Rigel 0.1.56 refreshes the bundled audio engine with the
+same schema v2 likes support and keeps the shared daemon alive while another
+Sirius Audio app is still connected.
 
 ## Screenshots
 
@@ -100,8 +100,8 @@ https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest
 You need both files if you want both apps:
 
 ```text
-Rigel-0.1.55.AppImage
-Bellatrix-0.2.22.AppImage
+Rigel-0.1.56.AppImage
+Bellatrix-0.2.23.AppImage
 ```
 
 The same download → verify → run pattern works for either app, just like
@@ -125,8 +125,8 @@ files from the latest release. Put them in `~/Applications`.
 
 ```bash
 cd ~/Applications
-sha256sum -c Rigel-0.1.55.AppImage.sha256
-sha256sum -c Bellatrix-0.2.22.AppImage.sha256
+sha256sum -c Rigel-0.1.56.AppImage.sha256
+sha256sum -c Bellatrix-0.2.23.AppImage.sha256
 ```
 
 Both commands should print `OK`.
@@ -134,15 +134,15 @@ Both commands should print `OK`.
 ### 3. Make them executable
 
 ```bash
-chmod +x ~/Applications/Rigel-0.1.55.AppImage
-chmod +x ~/Applications/Bellatrix-0.2.22.AppImage
+chmod +x ~/Applications/Rigel-0.1.56.AppImage
+chmod +x ~/Applications/Bellatrix-0.2.23.AppImage
 ```
 
 ### 4. Run
 
 ```bash
-~/Applications/Rigel-0.1.55.AppImage
-~/Applications/Bellatrix-0.2.22.AppImage
+~/Applications/Rigel-0.1.56.AppImage
+~/Applications/Bellatrix-0.2.23.AppImage
 ```
 
 You can also double-click an AppImage in Files. If your desktop asks whether to
@@ -161,9 +161,9 @@ For each app, for example Rigel:
 
 1. Open **Gearlever**.
 2. Choose **Add AppImage** / **Install**.
-3. Select `~/Applications/Rigel-0.1.55.AppImage`.
+3. Select `~/Applications/Rigel-0.1.56.AppImage`.
 4. Turn on integration when prompted.
-5. Repeat with `Bellatrix-0.2.22.AppImage`.
+5. Repeat with `Bellatrix-0.2.23.AppImage`.
 
 After integration, Rigel and Bellatrix appear in the application grid like any
 other native app. This is the same integration flow used for other AppImages
@@ -191,7 +191,7 @@ recorded version and breaks updates. See
 If an AppImage says it cannot mount, try:
 
 ```bash
-./Rigel-0.1.55.AppImage --appimage-extract-and-run
+./Rigel-0.1.56.AppImage --appimage-extract-and-run
 ```
 
 That extracts the AppImage to a temporary directory and runs it without FUSE.
@@ -203,14 +203,16 @@ That extracts the AppImage to a temporary directory and runs it without FUSE.
 - Tray menu:
   - **Show Rigel / Show Bellatrix** — restore the window
   - **Hide … to tray** — run in the background
-  - **Quit …** — stop the app and its app-owned daemon
+  - **Quit …** — stop the app; the shared daemon stops only if no other
+    Sirius Audio app is still connected
 - On GNOME, the **AppIndicator/KStatusNotifierItem** extension is required for
   the tray icon and menu. The system tray protocol is the freedesktop
   StatusNotifierItem standard.
 
 Because the daemon is shared, quitting one app while the other is still open
-leaves playback available to the remaining app. **Tray → Quit** stops the
-daemon started by that app so the AppImage can be replaced during an update.
+leaves playback available to the remaining app. A normal **Tray → Quit** is
+ignored by the daemon while another client is connected; the last connected
+app can stop it. An explicit `force: true` shutdown bypasses that guard.
 
 ## Data and configuration
 

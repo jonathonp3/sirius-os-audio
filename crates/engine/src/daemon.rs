@@ -54,9 +54,18 @@ struct Server {
     conn: Arc<Mutex<Connection>>,
     started: Instant,
     stop: Arc<AtomicBool>,
+    clients: Arc<AtomicUsize>,
     art_dir: PathBuf,
     db: PathBuf,
     scans: Arc<AtomicUsize>,
+}
+
+struct ClientGuard(Arc<AtomicUsize>);
+
+impl Drop for ClientGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 pub fn is_running(socket: &Path) -> bool {
@@ -85,6 +94,7 @@ pub fn serve(db: &Path, socket: &Path) -> Result<()> {
         conn: Arc::new(Mutex::new(conn)),
         started: Instant::now(),
         stop: Arc::new(AtomicBool::new(false)),
+        clients: Arc::new(AtomicUsize::new(0)),
         art_dir: db.parent().unwrap_or_else(|| Path::new(".")).join("art"),
         db: db.to_path_buf(),
         scans: Arc::new(AtomicUsize::new(0)),
@@ -93,7 +103,9 @@ pub fn serve(db: &Path, socket: &Path) -> Result<()> {
         match listener.accept() {
             Ok((stream, _)) => {
                 let server = server.clone();
+                server.clients.fetch_add(1, Ordering::SeqCst);
                 std::thread::spawn(move || {
+                    let _guard = ClientGuard(server.clients.clone());
                     let _ = handle_client(stream, server);
                 });
             }
@@ -266,7 +278,10 @@ fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
             timer_hello.store(true, Ordering::SeqCst);
         }
         if request.method == "system.shutdown" && error.is_none() {
-            server.stop.store(true, Ordering::SeqCst);
+            let force = params.get("force").and_then(Value::as_bool).unwrap_or(false);
+            if force || server.clients.load(Ordering::SeqCst) <= 1 {
+                server.stop.store(true, Ordering::SeqCst);
+            }
         }
         let response = Response {
             jsonrpc: "2.0".into(),
@@ -423,7 +438,7 @@ fn dispatch(
         "system.status" => serde_json::to_value(SystemStatusResult {
             version: env!("CARGO_PKG_VERSION").into(),
             uptime_s: server.started.elapsed().as_secs() as i64,
-            clients: 1,
+            clients: server.clients.load(Ordering::SeqCst) as i64,
             scan: None,
         }),
         "system.shutdown" => {

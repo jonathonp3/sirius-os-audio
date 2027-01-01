@@ -33,7 +33,11 @@ guessing. Unknown methods return `-32601`.
 | --- | --- | --- |
 | `system.hello` | `{client, version}` | `{engine, version, protocol, capabilities}` |
 | `system.status` | `{}` | `{version, uptime_s, clients, scan}` |
-| `system.shutdown` | `{force?}` | `{ok}` — used by the app's Quit action |
+| `system.shutdown` | `{force?}` | `{ok}` — stops the daemon when it is the last connected client, or when `force` is true |
+
+A non-forced shutdown request is ignored while more than one client is
+connected. This keeps the shared daemon alive when one app quits while another
+is still using it.
 
 ### library
 

@@ -102,6 +102,10 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc sirius-os-audio/README.md
 
 %changelog
+* Fri Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.2.23-1
+- Ignore a normal daemon shutdown request while another Sirius Audio app is
+  still connected, so quitting Rigel no longer disconnects Bellatrix.
+
 * Fri Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.2.22-1
 - Add smart Liked Songs with persistent star toggles and a pinned sidebar view.
 - Use the Rhythmbox-style sortable table with album art, Year and Like columns

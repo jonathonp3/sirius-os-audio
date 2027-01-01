@@ -45,6 +45,9 @@ the existing Sirius OS names Vega, Lyra, Altair or Deneb.
 - Socket: `$XDG_RUNTIME_DIR/sirius-audio.sock`, mode `0600`.
 - One daemon per user. If it is not running, Rigel/Bellatrix start
   `sirius-audio daemon --detach`.
+- A normal `system.shutdown` request is ignored while more than one client is
+  connected; the last connected client can stop the daemon. `force: true`
+  bypasses the guard for explicit daemon shutdown.
 - The CLI is a client, not a separate implementation.
 - The daemon is the only owner of the audio device.
 - Rigel registers MPRIS; Bellatrix does not register a second player.

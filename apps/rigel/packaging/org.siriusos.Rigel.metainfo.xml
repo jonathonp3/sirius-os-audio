@@ -22,6 +22,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.56" date="2027-01-01">
+      <description><p>Keep the shared audio daemon alive when another Sirius Audio client remains connected as Rigel quits.</p></description>
+    </release>
     <release version="0.1.55" date="2027-01-01">
       <description><p>Refresh the bundled shared audio engine with persistent per-track likes and the schema v2 migration used by Bellatrix’s Liked Songs.</p></description>
     </release>

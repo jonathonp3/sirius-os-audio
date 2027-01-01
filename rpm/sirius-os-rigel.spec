@@ -102,6 +102,10 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc sirius-os-audio/README.md
 
 %changelog
+* Fri Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.56-1
+- Keep the shared audio daemon alive when another Sirius Audio client remains
+  connected as Rigel quits.
+
 * Fri Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.55-1
 - Refresh the bundled shared audio engine with persistent per-track likes and
   the schema v2 migration used by Bellatrix's Liked Songs.

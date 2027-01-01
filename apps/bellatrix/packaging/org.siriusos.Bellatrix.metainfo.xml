@@ -22,6 +22,9 @@
     <category>Music</category>
   </categories>
   <releases>
+    <release version="0.2.23" date="2027-01-01">
+      <description><p>Keep the shared audio daemon alive while another Sirius Audio app is still connected, so quitting Rigel no longer disconnects Bellatrix.</p></description>
+    </release>
     <release version="0.2.22" date="2027-01-01">
       <description><p>Add smart Liked Songs with persistent star toggles and a pinned sidebar view. Use the Rhythmbox-style sortable table in Library, Playlist and Queue with Title, Genre, Artist, Album, Year and Time columns, album art, and system 11pt row typography.</p></description>
     </release>
