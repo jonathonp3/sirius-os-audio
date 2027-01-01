@@ -102,6 +102,11 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc sirius-os-audio/README.md
 
 %changelog
+* Fri Jan 02 2027 Jonathon P <jonathon@sirius-os> - 0.1.58-1
+- Add the headless MCP stdio server to the bundled shared engine and expose
+  it through the AppImage wrapper for agent control of playback, queue,
+  library search, likes, and playlists.
+
 * Fri Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.57-1
 - Add a persistent Like column to Rigel's track tables.
 - Add a smart Liked Songs playlist with a header shortcut and a Playlists

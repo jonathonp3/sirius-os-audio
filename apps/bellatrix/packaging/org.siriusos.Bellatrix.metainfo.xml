@@ -22,6 +22,9 @@
     <category>Music</category>
   </categories>
   <releases>
+    <release version="0.2.24" date="2027-01-02">
+      <description><p>Bundle the shared headless MCP server and expose it through the AppImage wrapper. Agents can control playback, volume, seek, library search, likes, queue, and playlists while Bellatrix is running.</p></description>
+    </release>
     <release version="0.2.23" date="2027-01-01">
       <description><p>Keep the shared audio daemon alive while another Sirius Audio app is still connected, so quitting Rigel no longer disconnects Bellatrix.</p></description>
     </release>

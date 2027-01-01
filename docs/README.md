@@ -6,6 +6,7 @@ Start with the specification, then the protocol and schema before writing code.
 | --- | --- |
 | [SPEC.md](SPEC.md) | Product scope, two apps, features, playlist rules, acceptance criteria |
 | [PROTOCOL.md](PROTOCOL.md) | JSON-RPC methods, events, errors, playlist export contract |
+| [AGENT.md](AGENT.md) | MCP stdio server, agent tools, ids/units, playback and safety behavior |
 | [UI.md](UI.md) | Album-art sizes, responsive layout, fallbacks, acceptance checks |
 | [SCHEMA.md](SCHEMA.md) | SQLite tables, invariants, migrations |
 | [PACKAGING.md](PACKAGING.md) | COPR and AppImage build and release rules |

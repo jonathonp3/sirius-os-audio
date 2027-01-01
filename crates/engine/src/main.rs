@@ -28,6 +28,12 @@ enum Commands {
         #[arg(long)]
         socket: Option<PathBuf>,
     },
+    /// Run an MCP stdio server that controls a running daemon
+    Mcp {
+        /// Unix socket path (default: $SIRIUS_AUDIO_SOCKET, then $XDG_RUNTIME_DIR/sirius-audio.sock)
+        #[arg(long)]
+        socket: Option<PathBuf>,
+    },
     /// Database operations
     Db {
         #[command(subcommand)]
@@ -233,6 +239,7 @@ fn main() -> anyhow::Result<()> {
             sirius_audio_engine::daemon::serve(&db, &socket)?;
             Ok(())
         }
+        Commands::Mcp { socket } => sirius_audio_engine::mcp::run(socket),
         Commands::Db { command } => match command {
             DbCommands::Migrate { path } => {
                 println!("Migrating database at: {}", path.display());

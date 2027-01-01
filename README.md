@@ -22,10 +22,12 @@ check out both automatically.
 
 **Status:** working desktop release (Rigel 0.1.x, Bellatrix 0.2.x) under active daily-use testing.
 
-**Download:** [Rigel 0.1.57 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Rigel-0.1.57.AppImage) · [Bellatrix 0.2.23 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Bellatrix-0.2.23.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest)
+**Download:** [Rigel 0.1.58 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Rigel-0.1.58.AppImage) · [Bellatrix 0.2.24 AppImage](https://github.com/jonathonp3/sirius-os-audio/releases/download/latest/Bellatrix-0.2.24.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest)
 
-Bellatrix 0.2.23 adds smart Liked Songs and the shared table across Library,
-Playlist and Queue. Rigel 0.1.57 adds the Liked Songs smart playlist and Like
+Bundled Rigel 0.1.58 and Bellatrix 0.2.24 add the shared headless MCP server
+to the AppImages, with `--mcp` entry points for agent control. They retain the
+smart Liked Songs, table, and daemon-sharing improvements from the preceding
+release. The preceding release added the Liked Songs smart playlist and Like
 stars, and bundles the updated audio engine with schema v2 likes support and
 the guard that keeps the shared daemon alive while another Sirius Audio app is
 still connected.
@@ -60,11 +62,46 @@ still connected.
 - Duplicate detection with optional removal from the app and disk
 - Missing-track tracking, rescan and library reset
 - Shuffle playback without changing stored queue/playlist order
+- Headless MCP stdio server (`sirius-audio mcp`) for agent control of playback, queue, search, likes and playlists
 - Spectrum visualizer
 - MPRIS metadata and artwork for desklets, media keys and remotes
 - System tray with Show, Hide to tray and Quit
 - Follows the system GTK theme and color scheme, including bundled Sweet and Space-dark overlays
 - Rigel window size as a percentage of the primary monitor
+
+## Agent support
+
+The `sirius-audio` engine includes an MCP stdio server so agents can control
+the real, already-running daemon without a UI. Start the daemon first (or
+launch Rigel or Bellatrix); the engine's MCP mode never starts a daemon itself.
+
+```bash
+./target/release/sirius-audio daemon
+./target/release/sirius-audio mcp
+```
+
+RPM installations can use
+`/usr/libexec/sirius-audio-rigel/sirius-audio mcp`. Configure the command as a
+stdio MCP server with the `mcp` argument. The server identifies itself as
+`sirius-audio` and exposes tools for state, transport, seek, volume,
+repeat/shuffle, library search, likes, and queue and playlist operations. It
+does not expose library-root changes, scans, tag edits, playlist deletion,
+settings, shutdown, or raw RPC passthrough, and it never reads SQLite directly.
+If the daemon is unreachable, tool calls return a clean `isError` result that
+explains how to start it.
+
+AppImage installations expose the server through their AppRun wrapper:
+
+```bash
+/path/to/Rigel-<version>.AppImage --mcp
+/path/to/Bellatrix-<version>.AppImage --mcp
+```
+
+The wrapper starts the shared daemon first if needed, then runs the MCP server.
+
+See [Agent support](docs/AGENT.md) for the exact invocation, socket selection,
+tool list, id and unit semantics, playback/connection behavior, and safety
+scope.
 
 ## Install
 
@@ -101,8 +138,8 @@ https://github.com/jonathonp3/sirius-os-audio/releases/tag/latest
 You need both files if you want both apps:
 
 ```text
-Rigel-0.1.57.AppImage
-Bellatrix-0.2.23.AppImage
+Rigel-0.1.58.AppImage
+Bellatrix-0.2.24.AppImage
 ```
 
 The same download → verify → run pattern works for either app, just like
@@ -126,8 +163,8 @@ files from the latest release. Put them in `~/Applications`.
 
 ```bash
 cd ~/Applications
-sha256sum -c Rigel-0.1.57.AppImage.sha256
-sha256sum -c Bellatrix-0.2.23.AppImage.sha256
+sha256sum -c Rigel-0.1.58.AppImage.sha256
+sha256sum -c Bellatrix-0.2.24.AppImage.sha256
 ```
 
 Both commands should print `OK`.
@@ -135,15 +172,15 @@ Both commands should print `OK`.
 ### 3. Make them executable
 
 ```bash
-chmod +x ~/Applications/Rigel-0.1.57.AppImage
-chmod +x ~/Applications/Bellatrix-0.2.23.AppImage
+chmod +x ~/Applications/Rigel-0.1.58.AppImage
+chmod +x ~/Applications/Bellatrix-0.2.24.AppImage
 ```
 
 ### 4. Run
 
 ```bash
-~/Applications/Rigel-0.1.57.AppImage
-~/Applications/Bellatrix-0.2.23.AppImage
+~/Applications/Rigel-0.1.58.AppImage
+~/Applications/Bellatrix-0.2.24.AppImage
 ```
 
 You can also double-click an AppImage in Files. If your desktop asks whether to
@@ -162,9 +199,9 @@ For each app, for example Rigel:
 
 1. Open **Gearlever**.
 2. Choose **Add AppImage** / **Install**.
-3. Select `~/Applications/Rigel-0.1.57.AppImage`.
+3. Select `~/Applications/Rigel-0.1.58.AppImage`.
 4. Turn on integration when prompted.
-5. Repeat with `Bellatrix-0.2.23.AppImage`.
+5. Repeat with `Bellatrix-0.2.24.AppImage`.
 
 After integration, Rigel and Bellatrix appear in the application grid like any
 other native app. This is the same integration flow used for other AppImages
@@ -192,7 +229,7 @@ recorded version and breaks updates. See
 If an AppImage says it cannot mount, try:
 
 ```bash
-./Rigel-0.1.57.AppImage --appimage-extract-and-run
+./Rigel-0.1.58.AppImage --appimage-extract-and-run
 ```
 
 That extracts the AppImage to a temporary directory and runs it without FUSE.
@@ -276,7 +313,8 @@ AppImage builds are produced by GitHub Actions from this repository. See
 ```text
 Rigel (GTK4) ─────┐
 Bellatrix (GTK4) ─┼── JSON-RPC over a Unix socket ── sirius-audio daemon
-sirius-audio CLI ─┘
+sirius-audio CLI ─┤
+sirius-audio mcp ─┘
 ```
 
 The daemon is the only process that decodes audio, owns the output device,
@@ -298,6 +336,7 @@ data.
 
 - [Product and engineering specification](docs/SPEC.md)
 - [Engine protocol](docs/PROTOCOL.md)
+- [Agent support](docs/AGENT.md)
 - [UI and album art rules](docs/UI.md)
 - [Database schema](docs/SCHEMA.md)
 - [AppImage packaging and release rules](docs/PACKAGING.md)

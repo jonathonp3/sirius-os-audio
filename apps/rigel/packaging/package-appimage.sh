@@ -35,6 +35,10 @@ if ! "$HERE/usr/lib/sirius-audio/sirius-audio" ping --socket "$SOCKET" >/dev/nul
   done
 fi
 export SIRIUS_AUDIO_SHUTDOWN_ON_QUIT="$OWNED"
+if [ "${1:-}" = "--mcp" ]; then
+  shift
+  exec "$HERE/usr/lib/sirius-audio/sirius-audio" mcp "$@"
+fi
 exec "$HERE/usr/bin/rigel" "$@"
 RUN
 chmod +x "$APPDIR/AppRun"

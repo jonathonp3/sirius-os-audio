@@ -102,6 +102,11 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc sirius-os-audio/README.md
 
 %changelog
+* Fri Jan 02 2027 Jonathon P <jonathon@sirius-os> - 0.2.24-1
+- Add the headless MCP stdio server to the bundled shared engine and expose
+  it through the AppImage wrapper for agent control of playback, queue,
+  library search, likes, and playlists.
+
 * Fri Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.2.23-1
 - Ignore a normal daemon shutdown request while another Sirius Audio app is
   still connected, so quitting Rigel no longer disconnects Bellatrix.

@@ -27,6 +27,7 @@ rustfft = "6"
 opus-pure = "0.2"
 symphonia = { version = "0.5", features = ["aac", "isomp4", "flac", "mp3", "vorbis", "wav", "pcm", "adpcm", "mkv"] }
 sirius-audio-protocol = { path = "../protocol" }
+sirius-audio-client = { path = "../client" }
 sirius-media = { path = "../../../sirius-os-media/crates/media" }
 
 [dev-dependencies]
