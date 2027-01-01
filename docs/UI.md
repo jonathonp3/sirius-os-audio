@@ -39,6 +39,20 @@ Rules:
 - Table and queue rows use small thumbnails **only** in rows. Never use a row
   thumbnail as the main now-playing image.
 
+## Track table
+
+- Rigel’s track list uses **Title, Genre, Artist, Album, Time** columns.
+- Every column header sorts when clicked; clicking again reverses the order.
+  Album sorting groups by album, then disc and track number.
+- Sorting **Up next** reorders the actual queue so playback follows the visible
+  rows. The library keeps its own sort state and does not reorder the queue
+  when you switch between the two views.
+- Track cells use the GNOME system font at 11pt with normal weight, matching
+  Rhythmbox’s readable list typography. Do not apply the larger now-playing
+  title sizes or bold weights to table rows.
+- Title and Album expand to use the available full-screen width; Genre, Artist
+  and Time stay compact. All columns are resizable.
+
 ## Responsive layout
 
 Breakpoints are guidance, not a framework requirement:

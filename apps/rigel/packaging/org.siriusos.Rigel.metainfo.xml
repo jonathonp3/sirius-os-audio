@@ -22,6 +22,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.1.54" date="2027-01-01">
+      <description><p>Replace the two-line track rows with a Rhythmbox-style sortable table: Title, Genre, Artist, Album and Time columns, album grouping by disc/track number, click-to-sort headers, and readable system 11pt rows. Sorting Up next reorders the actual queue while the library keeps its own sort state.</p></description>
+    </release>
     <release version="0.1.53" date="2027-01-01">
       <description><p>Normalize now-playing album art to a fixed 280×280 square, thin the transport dock, and tighten the player’s typography and compact layout.</p></description>
     </release>

@@ -102,6 +102,12 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc sirius-os-audio/README.md
 
 %changelog
+* Thu Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.54-1
+- Replace two-line track rows with a sortable Title, Genre, Artist, Album and
+  Time table; album sorting groups by disc and track number.
+- Use the GNOME system font at 11pt normal weight for track rows.
+- Reorder the real queue when Up next is sorted; keep library sort separate.
+
 * Thu Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.53-1
 - Normalize now-playing album art to a fixed 280×280 square, independent of
   source image resolution.

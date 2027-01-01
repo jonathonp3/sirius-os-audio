@@ -203,11 +203,16 @@ metadata lookup, tag presets, lyrics editing, undo and audio-file backups in v1.
 
 - Header: fixed 280 px now-playing art, title/artist, play/pause,
   previous/next, seek, volume.
+- Track table: Title, Genre, Artist, Album and Time columns; every header
+  toggles sorting when clicked; Album sorts by album, disc and track number.
+  Sorting Up next reorders the real queue; library sort state is separate.
+  Rows use the GNOME system font at 11pt normal weight and fill the available
+  width.
 - Queue drawer: reorder/remove, save queue as playlist, load playlist.
 - Output-device picker.
 - MPRIS/media keys; remembers window size.
 - Tags are read-only here; tag and cover editing belong to Bellatrix.
-- No library browser and no full playlist editor; those belong to Bellatrix.
+- Full library management and full playlist editing belong to Bellatrix.
 
 ### Bellatrix (GTK4 library)
 

@@ -2,6 +2,7 @@ use gtk4 as gtk;
 use gtk4::gdk;
 use gtk4::gio::prelude::ListModelExt;
 use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -30,7 +31,7 @@ use sirius_audio_protocol::playlist::{
 };
 use sirius_audio_protocol::queue::{
     QueueAddParams, QueueAddResult, QueueClearParams, QueueGetResult, QueueItem,
-    QueueRemoveParams, QueueSetShuffleParams,
+    QueueRemoveParams, QueueReorderParams, QueueReorderResult, QueueSetShuffleParams,
 };
 use sirius_audio_protocol::{EmptyParams, Event};
 
@@ -255,12 +256,7 @@ struct State {
     queue: Vec<QueueItem>,
     library: Vec<Track>,
     selected: HashSet<i64>,
-    selected_rows: HashSet<usize>,
-    selection_anchor_row: Option<usize>,
-    selection_focus_row: Option<usize>,
     selection_row_view: Option<RowView>,
-    selection_anchor: Option<i64>,
-    selection_focus: Option<i64>,
     selection_order: Vec<i64>,
     selection_target: Option<i64>,
     playlists: Vec<PlaylistSummary>,
@@ -288,8 +284,15 @@ struct Ui {
     remaining: gtk::Label,
     progress: gtk::Scale,
     play_button: gtk::Button,
-    queue_list: gtk::ListBox,
-    rows: RefCell<Vec<(gtk::ListBoxRow, i64)>>,
+    playlist_list: gtk::ListBox,
+    track_view: gtk::ColumnView,
+    track_selection: gtk::MultiSelection,
+    track_sort_model: gtk::SortListModel,
+    track_store: gtk::gio::ListStore,
+    view_stack: gtk::Stack,
+    track_model_updating: Cell<bool>,
+    track_sort_view: Cell<Option<RowView>>,
+    library_sort: RefCell<Option<(gtk::ColumnViewColumn, gtk::SortType)>>,
     list_header: gtk::Label,
     status: gtk::Label,
     volume: gtk::Scale,
@@ -351,12 +354,7 @@ fn build_ui(app: &adw::Application) {
         queue: Vec::new(),
         library: Vec::new(),
         selected: HashSet::new(),
-        selected_rows: HashSet::new(),
-        selection_anchor_row: None,
-        selection_focus_row: None,
         selection_row_view: None,
-        selection_anchor: None,
-        selection_focus: None,
         selection_order: Vec::new(),
         selection_target: None,
         playlists: Vec::new(),
@@ -555,15 +553,37 @@ fn build_ui(app: &adw::Application) {
     search_entry.set_width_chars(14);
     queue_header.append(&search_entry);
 
-    let queue_list = gtk::ListBox::new();
-    queue_list.set_selection_mode(gtk::SelectionMode::None);
-    queue_list.set_activate_on_single_click(true);
-    queue_list.set_focusable(true);
-    queue_list.add_css_class("track-list");
-    let scrolled = gtk::ScrolledWindow::new();
-    scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-    scrolled.set_vexpand(true);
-    scrolled.set_child(Some(&queue_list));
+    let playlist_list = gtk::ListBox::new();
+    playlist_list.set_selection_mode(gtk::SelectionMode::None);
+    playlist_list.set_focusable(true);
+    playlist_list.add_css_class("track-list");
+    let playlist_scroller = gtk::ScrolledWindow::new();
+    playlist_scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    playlist_scroller.set_vexpand(true);
+    playlist_scroller.set_child(Some(&playlist_list));
+
+    let track_store = gtk::gio::ListStore::new::<glib::BoxedAnyObject>();
+    let track_sort_model =
+        gtk::SortListModel::new(Some(track_store.clone()), None::<gtk::Sorter>);
+    let track_selection = gtk::MultiSelection::new(Some(track_sort_model.clone()));
+    let track_view = gtk::ColumnView::new(Some(track_selection.clone()));
+    track_view.set_focusable(true);
+    track_view.set_single_click_activate(false);
+    track_view.set_hexpand(true);
+    track_view.set_vexpand(true);
+    track_view.add_css_class("track-list");
+    let track_sorter = track_view.sorter();
+    track_sort_model.set_sorter(track_sorter.as_ref());
+    let track_scroller = gtk::ScrolledWindow::new();
+    track_scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    track_scroller.set_vexpand(true);
+    track_scroller.set_child(Some(&track_view));
+
+    let view_stack = gtk::Stack::new();
+    view_stack.set_vexpand(true);
+    view_stack.add_named(&track_scroller, Some("tracks"));
+    view_stack.add_named(&playlist_scroller, Some("playlists"));
+    view_stack.set_visible_child_name("tracks");
 
     let status = gtk::Label::new(Some("Connected to Sirius Audio"));
     status.add_css_class("status");
@@ -583,7 +603,7 @@ fn build_ui(app: &adw::Application) {
     right.set_hexpand(true);
     right.append(&queue_header);
     right.append(&selection_bar);
-    right.append(&scrolled);
+    right.append(&view_stack);
     right.append(&status);
 
     let main_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -657,8 +677,15 @@ fn build_ui(app: &adw::Application) {
         remaining: remaining.clone(),
         progress: progress.clone(),
         play_button: play_button.clone(),
-        queue_list: queue_list.clone(),
-        rows: RefCell::new(Vec::new()),
+        playlist_list: playlist_list.clone(),
+        track_view: track_view.clone(),
+        track_selection: track_selection.clone(),
+        track_sort_model: track_sort_model.clone(),
+        track_store: track_store.clone(),
+        view_stack: view_stack.clone(),
+        track_model_updating: Cell::new(false),
+        track_sort_view: Cell::new(None),
+        library_sort: RefCell::new(None),
         list_header: list_header.clone(),
         status: status.clone(),
         volume: volume.clone(),
@@ -675,6 +702,7 @@ fn build_ui(app: &adw::Application) {
     wire_controls(&ui, &state);
     wire_events(&ui, &state, window.clone());
     wire_queue_actions(&ui, &state, &queue_export_popover, &queue_library);
+    install_track_columns(&ui, &state);
     refresh(&ui, &state);
 
     let button_state = state.clone();
@@ -748,7 +776,6 @@ fn build_ui(app: &adw::Application) {
         if result.is_ok() {
             let mut state = add_state.borrow_mut();
             state.selected.clear();
-            state.selection_focus = None;
             drop(state);
             set_status(
                 &add_ui,
@@ -759,7 +786,6 @@ fn build_ui(app: &adw::Application) {
             set_status(&add_ui, "Could not add selected tracks");
         }
     });
-    attach_selection_keyboard(&ui.queue_list, &ui, &state);
     let settings_state = state.clone();
     let settings_window = window.clone();
     let settings_ui = ui.clone();
@@ -805,13 +831,11 @@ fn install_css() {
     headerbar { background-color: @headerbar_bg_color; color: @headerbar_fg_color; border-bottom: 1px solid alpha(@window_fg_color, 0.15); box-shadow: none; }
     .queue-pane { background-color: transparent; border-left: 1px solid alpha(@window_fg_color, 0.15); padding: 18px 20px; }
     .dock { background-color: transparent; border-top: 1px solid alpha(@window_fg_color, 0.15); padding: 4px 16px; }
-    .track-list { background: transparent; }
+    .track-list { background: transparent; font-size: 11pt; }
     .track-row { padding: 8px 10px; border-radius: 8px; }
     .track-row:hover { background-color: alpha(@accent_bg_color, 0.08); }
     .track-row.selected { background-color: alpha(@accent_bg_color, 0.25); }
-    .row-title { font-weight: 600; font-size: 15px; color: @window_fg_color; }
-    .row-artist { font-size: 13px; color: alpha(@window_fg_color, 0.7); }
-    .row-time { font-size: 11px; color: alpha(@window_fg_color, 0.55); }
+    .track-cell { font-size: 11pt; font-weight: 400; }
     popover.sirius-menu { background: transparent; }
     popover.sirius-menu > contents { background-color: @popover_bg_color; color: @popover_fg_color; border: 1px solid alpha(@window_fg_color, 0.15); border-radius: 10px; box-shadow: 0 6px 20px alpha(#000000, 0.35); padding: 6px; }
     .context-menu { background-color: @popover_bg_color; color: @popover_fg_color; border-radius: 8px; padding: 0; }
@@ -984,8 +1008,6 @@ fn open_settings(parent: &adw::ApplicationWindow, state: &Rc<RefCell<State>>, ui
             state.playlist_id = None;
             state.playlist_entries.clear();
             state.selected.clear();
-            state.selection_anchor = None;
-            state.selection_focus = None;
             drop(state);
             refresh(&reset_ui, &reset_state);
         }
@@ -1379,12 +1401,8 @@ fn prompt_save_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         set_status(ui, "Queue is empty");
         return;
     }
-    let parent = ui
-        .queue_list
-        .root()
-        .and_then(|root| root.downcast::<gtk::Window>().ok());
     let dialog = adw::MessageDialog::new(
-        parent.as_ref(),
+        Some(&ui.window),
         Some("Save queue as playlist"),
         Some("Enter a name for the new playlist."),
     );
@@ -1449,13 +1467,10 @@ fn export_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let dialog = gtk::FileDialog::new();
     dialog.set_title("Export queue as M3U8");
     dialog.set_initial_name(Some("playlist.m3u8"));
-    let parent = ui
-        .queue_list
-        .root()
-        .and_then(|root| root.downcast::<gtk::Window>().ok());
     let ui = ui.clone();
     let state = state.clone();
-    dialog.save(parent.as_ref(), gtk::gio::Cancellable::NONE, move |result| {
+    let dialog_parent = ui.window.clone();
+    dialog.save(Some(&dialog_parent), gtk::gio::Cancellable::NONE, move |result| {
         let Ok(file) = result else { return };
         let Some(path) = file.path() else { return };
         let client = state.borrow().client.clone();
@@ -1727,19 +1742,10 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     {
         let mut st = state.borrow_mut();
         if st.selection_row_view != Some(current_view) || st.show_playlists {
-            st.selected_rows.clear();
             st.selected.clear();
-            st.selection_anchor_row = None;
-            st.selection_focus_row = None;
-            st.selection_anchor = None;
-            st.selection_focus = None;
             st.selection_row_view = Some(current_view);
         }
     }
-    while let Some(child) = ui.queue_list.first_child() {
-        ui.queue_list.remove(&child);
-    }
-    ui.rows.borrow_mut().clear();
     let (tracks, title, is_playlist_list) = {
         let state = state.borrow();
         if state.show_playlists {
@@ -1767,6 +1773,10 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         state.borrow_mut().selection_order.clear();
         ui.queue_count
             .set_text(&format!("{} playlists", playlists.len()));
+        ui.view_stack.set_visible_child_name("playlists");
+        while let Some(child) = ui.playlist_list.first_child() {
+            ui.playlist_list.remove(&child);
+        }
         for playlist in playlists {
             let row = gtk::ListBoxRow::new();
             row.add_css_class("track-row");
@@ -1775,7 +1785,7 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
                 playlist.name, playlist.count
             )));
             label.set_xalign(0.0);
-            label.add_css_class("row-title");
+            label.add_css_class("track-cell");
             row.set_child(Some(&label));
             let playlist_id = playlist.id;
             let playlist_name = playlist.name.clone();
@@ -1796,113 +1806,417 @@ fn render_list(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
                 show_playlist_row_menu(&u, &s, &row_anchor, x, y, playlist_id, &playlist_name);
             });
             row.add_controller(secondary);
-            ui.queue_list.append(&row);
+            ui.playlist_list.append(&row);
         }
         return;
     }
+    ui.view_stack.set_visible_child_name("tracks");
     ui.queue_count.set_text(&format!("{} tracks", tracks.len()));
-    let order: Vec<i64> = tracks.iter().map(|track| track.id).collect();
-    state.borrow_mut().selection_order = order;
-    for (row_index, track) in tracks.into_iter().enumerate() {
-        let row = gtk::ListBoxRow::new();
-        row.add_css_class("track-row");
-        if state.borrow().selected.contains(&track.id) {
-            row.add_css_class("selected");
+    let selected_ids: HashSet<i64> = state.borrow().selected.clone();
+    ui.track_model_updating.set(true);
+    let previous_view = ui.track_sort_view.replace(Some(current_view));
+    let previous_is_queue = previous_view == Some(RowView::Queue);
+    let current_is_queue = current_view == RowView::Queue;
+    if previous_is_queue != current_is_queue {
+        if current_is_queue {
+            if previous_view.is_some() {
+                *ui.library_sort.borrow_mut() = current_track_sort(ui);
+            }
+            ui.track_view
+                .sort_by_column(None, gtk::SortType::Ascending);
+        } else if let Some((column, order)) = ui.library_sort.borrow().clone() {
+            ui.track_view.sort_by_column(Some(&column), order);
+        } else {
+            ui.track_view
+                .sort_by_column(None, gtk::SortType::Ascending);
         }
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
-        text.set_hexpand(true);
-        let title = gtk::Label::new(Some(track.title.as_deref().unwrap_or("Untitled")));
-        title.set_xalign(0.0);
-        title.add_css_class("row-title");
-        let artist = gtk::Label::new(Some(&format!(
-            "{} · {}",
-            track.artist.as_deref().unwrap_or("Unknown artist"),
-            track.album.as_deref().unwrap_or("Unknown album")
-        )));
-        artist.set_xalign(0.0);
-        artist.add_css_class("row-artist");
-        text.append(&title);
-        text.append(&artist);
-        let time = gtk::Label::new(Some(&format_time(track.duration_ms)));
-        time.add_css_class("row-time");
-        line.append(&text);
-        line.append(&time);
-        row.set_child(Some(&line));
-        let track_id = track.id;
-        let s = state.clone();
-        let u = ui.clone();
-        let click = gtk::GestureClick::new();
-        click.set_button(gdk::BUTTON_PRIMARY);
-        let click_state = s.clone();
-        let click_ui = u.clone();
-        click.connect_released(move |gesture, n_press, _, _| {
-            let modifiers = gesture.current_event_state();
-            let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
-            let shift = modifiers.contains(gdk::ModifierType::SHIFT_MASK);
-            if n_press == 2 && !ctrl && !shift {
-                play_track(&click_ui, &click_state, track_id);
-                return;
-            }
-            if n_press != 1 {
-                return;
-            }
-            {
-                let mut state = click_state.borrow_mut();
-                let order = state.selection_order.clone();
-                if shift {
-                    let anchor = state.selection_anchor_row.unwrap_or(row_index);
-                    let (start, end) = if anchor <= row_index {
-                        (anchor, row_index)
-                    } else {
-                        (row_index, anchor)
-                    };
-                    state.selected_rows = (start..=end).collect();
-                    state.selection_anchor_row = Some(anchor);
-                } else if ctrl {
-                    if !state.selected_rows.remove(&row_index) {
-                        state.selected_rows.insert(row_index);
-                    }
-                    state.selection_anchor_row = Some(row_index);
-                } else {
-                    state.selected_rows.clear();
-                    state.selected_rows.insert(row_index);
-                    state.selection_anchor_row = Some(row_index);
-                }
-                state.selection_focus_row = Some(row_index);
-                state.selected = state
-                    .selected_rows
-                    .iter()
-                    .filter_map(|index| order.get(*index).copied())
-                    .collect();
-                if shift {
-                    state.selection_anchor = state
-                        .selected_rows
-                        .iter()
-                        .filter_map(|index| order.get(*index).copied())
-                        .next();
-                } else {
-                    state.selection_anchor = Some(track_id);
-                }
-                state.selection_focus = Some(track_id);
-            }
-            update_selection_ui(&click_ui, &click_state);
-            click_ui.queue_list.grab_focus();
-        });
-        row.add_controller(click);
-        let secondary = gtk::GestureClick::new();
-        secondary.set_button(gdk::BUTTON_SECONDARY);
-        let row_anchor = row.clone();
-        let context_s = s.clone();
-        let context_u = u.clone();
-        secondary.connect_pressed(move |_, _, x, y| {
-            show_track_context_menu(&context_u, &context_s, &row_anchor, x, y, track_id);
-        });
-        row.add_controller(secondary);
-        ui.rows.borrow_mut().push((row.clone(), track_id));
-        ui.queue_list.append(&row);
+    }
+    ui.track_store.remove_all();
+    for track in tracks {
+        ui.track_store.append(&glib::BoxedAnyObject::new(track));
+    }
+    ui.track_selection.unselect_all();
+    for position in 0..ui.track_sort_model.n_items() {
+        let Some(item) = ui.track_sort_model.item(position) else {
+            continue;
+        };
+        let Some(track) = track_from_object(&item) else {
+            continue;
+        };
+        if selected_ids.contains(&track.id) {
+            ui.track_selection.select_item(position, false);
+        }
+    }
+    ui.track_model_updating.set(false);
+    sync_track_selection(ui, state);
+    if current_view == RowView::Queue {
+        reorder_queue_from_table(ui, state);
+    }
+}
+
+fn track_from_object(object: &glib::Object) -> Option<Track> {
+    let boxed = object.downcast_ref::<glib::BoxedAnyObject>()?;
+    Some(boxed.borrow::<Track>().clone())
+}
+
+fn current_track_sort(ui: &Ui) -> Option<(gtk::ColumnViewColumn, gtk::SortType)> {
+    let sorter = ui.track_view.sorter()?;
+    let sorter = sorter.downcast_ref::<gtk::ColumnViewSorter>()?;
+    sorter
+        .primary_sort_column()
+        .map(|column| (column, sorter.primary_sort_order()))
+}
+
+fn sync_track_selection(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    if ui.track_model_updating.get() {
+        return;
+    }
+    let mut order = Vec::new();
+    let mut selected = HashSet::new();
+    for position in 0..ui.track_sort_model.n_items() {
+        let Some(item) = ui.track_sort_model.item(position) else {
+            continue;
+        };
+        let Some(track) = track_from_object(&item) else {
+            continue;
+        };
+        order.push(track.id);
+        if ui.track_selection.is_selected(position) {
+            selected.insert(track.id);
+        }
+    }
+    {
+        let mut st = state.borrow_mut();
+        st.selection_order = order;
+        st.selected = selected;
     }
     update_selection_ui(ui, state);
+}
+
+fn reorder_queue_from_table(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    if row_view(&state.borrow()) != RowView::Queue {
+        return;
+    }
+    let mut remaining = state.borrow().queue.clone();
+    let mut entry_ids = Vec::new();
+    for position in 0..ui.track_sort_model.n_items() {
+        let Some(item) = ui.track_sort_model.item(position) else {
+            continue;
+        };
+        let Some(track) = track_from_object(&item) else {
+            continue;
+        };
+        if let Some(index) = remaining
+            .iter()
+            .position(|item| item.track_id == track.id)
+        {
+            let item = remaining.remove(index);
+            entry_ids.push(item.entry_id);
+        }
+    }
+    entry_ids.extend(remaining.iter().map(|item| item.entry_id));
+    let current: Vec<i64> = state
+        .borrow()
+        .queue
+        .iter()
+        .map(|item| item.entry_id)
+        .collect();
+    if entry_ids == current {
+        return;
+    }
+    let client = state.borrow().client.clone();
+    match client.call::<QueueReorderResult>(
+        "queue.reorder",
+        &QueueReorderParams { entry_ids },
+    ) {
+        Ok(result) => state.borrow_mut().queue = result.items,
+        Err(error) => set_status(ui, &format!("Could not reorder queue: {error}")),
+    }
+}
+
+fn select_track_for_context(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_id: i64) {
+    if state.borrow().selected.contains(&track_id) {
+        return;
+    }
+    let position = (0..ui.track_sort_model.n_items()).find(|position| {
+        ui.track_sort_model
+            .item(*position)
+            .and_then(|item| track_from_object(&item))
+            .is_some_and(|track| track.id == track_id)
+    });
+    if let Some(position) = position {
+        ui.track_selection.select_item(position, true);
+        sync_track_selection(ui, state);
+    }
+}
+
+fn install_track_columns(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    for column in [
+        make_track_column(
+            ui,
+            state,
+            "Title",
+            track_title_value,
+            track_sort_title,
+            true,
+            0,
+        ),
+        make_track_column(
+            ui,
+            state,
+            "Genre",
+            track_genre_value,
+            track_sort_genre,
+            false,
+            110,
+        ),
+        make_track_column(
+            ui,
+            state,
+            "Artist",
+            track_artist_value,
+            track_sort_artist,
+            false,
+            150,
+        ),
+        make_track_column(
+            ui,
+            state,
+            "Album",
+            track_album_value,
+            track_sort_album,
+            true,
+            0,
+        ),
+        make_track_column(
+            ui,
+            state,
+            "Time",
+            track_time_value,
+            track_sort_time,
+            false,
+            64,
+        ),
+    ] {
+        ui.track_view.append_column(&column);
+    }
+
+    let activate_selection = ui.track_selection.clone();
+    let activate_ui = ui.clone();
+    let activate_state = state.clone();
+    ui.track_view.connect_activate(move |_, position| {
+        let Some(item) = activate_selection.item(position) else {
+            return;
+        };
+        let Some(track) = track_from_object(&item) else {
+            return;
+        };
+        play_track(&activate_ui, &activate_state, track.id);
+    });
+
+    let sync_ui = ui.clone();
+    let sync_state = state.clone();
+    ui.track_selection
+        .connect_selection_changed(move |_, _, _| {
+            sync_track_selection(&sync_ui, &sync_state);
+        });
+    let sort_ui = ui.clone();
+    let sort_state = state.clone();
+    ui.track_sort_model.connect_items_changed(move |_, _, _, _| {
+        sync_track_selection(&sort_ui, &sort_state);
+        if !sort_ui.track_model_updating.get() {
+            reorder_queue_from_table(&sort_ui, &sort_state);
+        }
+    });
+}
+
+fn make_track_column(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    title: &str,
+    value: fn(&Track) -> String,
+    sort: fn(&Track, &Track) -> Ordering,
+    expand: bool,
+    fixed_width: i32,
+) -> gtk::ColumnViewColumn {
+    let factory = gtk::SignalListItemFactory::new();
+    let setup_ui = ui.clone();
+    let setup_state = state.clone();
+    factory.connect_setup(move |_, object| {
+        let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let label = gtk::Label::new(None);
+        label.add_css_class("track-cell");
+        label.set_xalign(0.0);
+        label.set_halign(gtk::Align::Fill);
+        label.set_hexpand(true);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let gesture = gtk::GestureClick::new();
+        gesture.set_button(gdk::BUTTON_SECONDARY);
+        let click_ui = setup_ui.clone();
+        let click_state = setup_state.clone();
+        gesture.connect_pressed(move |gesture, _, x, y| {
+            let Some(widget) = gesture.widget() else {
+                return;
+            };
+            let name = widget.widget_name();
+            let Some(track_id) = name
+                .strip_prefix("track:")
+                .and_then(|value| value.parse::<i64>().ok())
+            else {
+                return;
+            };
+            select_track_for_context(&click_ui, &click_state, track_id);
+            show_track_context_menu(
+                &click_ui,
+                &click_state,
+                &widget,
+                x,
+                y,
+                track_id,
+            );
+        });
+        label.add_controller(gesture);
+        list_item.set_child(Some(&label));
+    });
+    factory.connect_bind(move |_, object| {
+        let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let Some(item) = list_item.item() else {
+            return;
+        };
+        let Some(track) = track_from_object(&item) else {
+            return;
+        };
+        let Some(child) = list_item.child() else {
+            return;
+        };
+        let Ok(label) = child.downcast::<gtk::Label>() else {
+            return;
+        };
+        label.set_text(&value(&track));
+        label.set_widget_name(&format!("track:{}", track.id));
+    });
+    let column = gtk::ColumnViewColumn::new(Some(title), Some(factory));
+    column.set_resizable(true);
+    column.set_expand(expand);
+    if fixed_width > 0 {
+        column.set_fixed_width(fixed_width);
+    }
+    let sorter = gtk::CustomSorter::new(move |a, b| {
+        let Some(a) = track_from_object(a) else {
+            return gtk::Ordering::Equal;
+        };
+        let Some(b) = track_from_object(b) else {
+            return gtk::Ordering::Equal;
+        };
+        sort(&a, &b).into()
+    });
+    column.set_sorter(Some(&sorter));
+    column
+}
+
+fn display_text(value: Option<&str>, fallback: &str) -> String {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(fallback)
+        .to_string()
+}
+
+fn sort_text(value: Option<&str>, fallback: &str) -> String {
+    display_text(value, fallback).to_lowercase()
+}
+
+fn track_title_value(track: &Track) -> String {
+    display_text(track.title.as_deref(), "Untitled")
+}
+
+fn track_genre_value(track: &Track) -> String {
+    display_text(track.genre.as_deref(), "")
+}
+
+fn track_artist_value(track: &Track) -> String {
+    display_text(track.artist.as_deref(), "Unknown artist")
+}
+
+fn track_album_value(track: &Track) -> String {
+    display_text(track.album.as_deref(), "Unknown album")
+}
+
+fn track_time_value(track: &Track) -> String {
+    format_time(track.duration_ms)
+}
+
+fn track_sort_title(a: &Track, b: &Track) -> Ordering {
+    sort_text(a.title.as_deref(), "Untitled")
+        .cmp(&sort_text(b.title.as_deref(), "Untitled"))
+        .then_with(|| {
+            sort_text(a.artist.as_deref(), "Unknown artist")
+                .cmp(&sort_text(b.artist.as_deref(), "Unknown artist"))
+        })
+        .then_with(|| {
+            sort_text(a.album.as_deref(), "Unknown album")
+                .cmp(&sort_text(b.album.as_deref(), "Unknown album"))
+        })
+        .then_with(|| a.disc_no.unwrap_or(0).cmp(&b.disc_no.unwrap_or(0)))
+        .then_with(|| a.track_no.unwrap_or(0).cmp(&b.track_no.unwrap_or(0)))
+}
+
+fn track_sort_genre(a: &Track, b: &Track) -> Ordering {
+    sort_text(a.genre.as_deref(), "")
+        .cmp(&sort_text(b.genre.as_deref(), ""))
+        .then_with(|| {
+            sort_text(a.artist.as_deref(), "Unknown artist")
+                .cmp(&sort_text(b.artist.as_deref(), "Unknown artist"))
+        })
+        .then_with(|| {
+            sort_text(a.album.as_deref(), "Unknown album")
+                .cmp(&sort_text(b.album.as_deref(), "Unknown album"))
+        })
+        .then_with(|| a.disc_no.unwrap_or(0).cmp(&b.disc_no.unwrap_or(0)))
+        .then_with(|| a.track_no.unwrap_or(0).cmp(&b.track_no.unwrap_or(0)))
+        .then_with(|| {
+            sort_text(a.title.as_deref(), "Untitled")
+                .cmp(&sort_text(b.title.as_deref(), "Untitled"))
+        })
+}
+
+fn track_sort_artist(a: &Track, b: &Track) -> Ordering {
+    sort_text(a.artist.as_deref(), "Unknown artist")
+        .cmp(&sort_text(b.artist.as_deref(), "Unknown artist"))
+        .then_with(|| sort_text(a.album.as_deref(), "Unknown album").cmp(&sort_text(
+            b.album.as_deref(),
+            "Unknown album",
+        )))
+        .then_with(|| a.disc_no.unwrap_or(0).cmp(&b.disc_no.unwrap_or(0)))
+        .then_with(|| a.track_no.unwrap_or(0).cmp(&b.track_no.unwrap_or(0)))
+        .then_with(|| {
+            sort_text(a.title.as_deref(), "Untitled")
+                .cmp(&sort_text(b.title.as_deref(), "Untitled"))
+        })
+}
+
+fn track_sort_album(a: &Track, b: &Track) -> Ordering {
+    sort_text(a.album.as_deref(), "Unknown album")
+        .cmp(&sort_text(b.album.as_deref(), "Unknown album"))
+        .then_with(|| a.disc_no.unwrap_or(0).cmp(&b.disc_no.unwrap_or(0)))
+        .then_with(|| a.track_no.unwrap_or(0).cmp(&b.track_no.unwrap_or(0)))
+        .then_with(|| {
+            sort_text(a.title.as_deref(), "Untitled")
+                .cmp(&sort_text(b.title.as_deref(), "Untitled"))
+        })
+}
+
+fn track_sort_time(a: &Track, b: &Track) -> Ordering {
+    a.duration_ms
+        .cmp(&b.duration_ms)
+        .then_with(|| {
+            sort_text(a.title.as_deref(), "Untitled")
+                .cmp(&sort_text(b.title.as_deref(), "Untitled"))
+        })
 }
 
 fn row_view(state: &State) -> RowView {
@@ -1946,57 +2260,13 @@ fn track_by_id(state: &State, track_id: i64) -> Option<Track> {
         })
 }
 
-fn range_ids(order: &[i64], anchor: i64, focus: i64) -> Vec<i64> {
-    if let (Some(a), Some(b)) = (
-        order.iter().position(|id| *id == anchor),
-        order.iter().position(|id| *id == focus),
-    ) {
-        let (start, end) = if a <= b { (a, b) } else { (b, a) };
-        order[start..=end].to_vec()
-    } else {
-        Vec::new()
-    }
-}
-
 fn update_selection_ui(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
-    let (selected, selected_rows, order) = {
-        let st = state.borrow();
-        (st.selected.clone(), st.selected_rows.clone(), st.selection_order.clone())
-    };
-    for (index, (row, id)) in ui.rows.borrow().iter().enumerate() {
-        let is_selected = if selected_rows.is_empty() {
-            selected.contains(id)
-        } else {
-            selected_rows.contains(&index)
-        };
-        if is_selected {
-            row.add_css_class("selected");
-        } else {
-            row.remove_css_class("selected");
-        }
-    }
-    let count = if selected_rows.is_empty() {
-        order.iter().filter(|id| selected.contains(id)).count()
-    } else {
-        selected_rows.len()
-    };
+    let count = state.borrow().selected.len();
     ui.selection_label
         .set_text(&format!("Ctrl/Shift-click to select · {count} selected"));
 }
 
-fn context_track_ids(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_id: i64) -> Vec<i64> {
-    let already_selected = state.borrow().selected.contains(&track_id);
-    if !already_selected {
-        {
-            let mut st = state.borrow_mut();
-            st.selected_rows.clear();
-            st.selected.clear();
-            st.selected.insert(track_id);
-            st.selection_anchor = Some(track_id);
-            st.selection_focus = Some(track_id);
-        }
-        update_selection_ui(ui, state);
-    }
+fn context_track_ids(state: &Rc<RefCell<State>>, track_id: i64) -> Vec<i64> {
     let st = state.borrow();
     let ids: Vec<i64> = st
         .selection_order
@@ -2009,71 +2279,6 @@ fn context_track_ids(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_id: i64) -> 
     } else {
         ids
     }
-}
-
-fn attach_selection_keyboard(list: &gtk::ListBox, ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
-    let u = ui.clone();
-    let s = state.clone();
-    let controller = gtk::EventControllerKey::new();
-    controller.set_propagation_phase(gtk::PropagationPhase::Capture);
-    controller.connect_key_pressed(move |controller, key, _, _| {
-        let modifiers = controller.current_event_state();
-        let shift = modifiers.contains(gdk::ModifierType::SHIFT_MASK);
-        let control = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
-        let delta = match key {
-            gdk::Key::Up => -1,
-            gdk::Key::Down => 1,
-            _ => return glib::Propagation::Proceed,
-        };
-        let (order, anchor, focus) = {
-            let st = s.borrow();
-            (
-                st.selection_order.clone(),
-                st.selection_anchor,
-                st.selection_focus,
-            )
-        };
-        if order.is_empty() {
-            return glib::Propagation::Stop;
-        }
-        let focus = focus.unwrap_or_else(|| {
-            if delta < 0 {
-                *order.last().unwrap_or(&order[0])
-            } else {
-                order[0]
-            }
-        });
-        let Some(focus_index) = order.iter().position(|id| *id == focus) else {
-            return glib::Propagation::Stop;
-        };
-        let next = focus_index as i32 + delta;
-        if next < 0 || next as usize >= order.len() {
-            return glib::Propagation::Stop;
-        }
-        let next_id = order[next as usize];
-        let extend = shift || control;
-        {
-            let mut st = s.borrow_mut();
-            st.selected_rows.clear();
-            if extend {
-                let anchor = anchor.unwrap_or(next_id);
-                let ids = range_ids(&order, anchor, next_id);
-                st.selected = ids.into_iter().collect();
-                st.selection_anchor = Some(anchor);
-            } else {
-                st.selected.clear();
-                st.selected.insert(next_id);
-                st.selection_anchor = Some(next_id);
-            }
-            st.selection_focus = Some(next_id);
-        }
-        update_selection_ui(&u, &s);
-        if let Some((row, _)) = u.rows.borrow().iter().find(|(_, id)| *id == next_id) {
-            row.grab_focus();
-        }
-        glib::Propagation::Stop
-    });
-    list.add_controller(controller);
 }
 
 fn reload_view_tracks(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
@@ -2148,8 +2353,6 @@ fn run_library_search(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, query: &str) {
                 st.playlist_entries.clear();
                 st.search_query = query.to_string();
                 st.selected.clear();
-                st.selection_anchor = None;
-                st.selection_focus = None;
             }
             render_list(ui, state);
         }
@@ -2175,8 +2378,6 @@ fn open_playlist(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, playlist_id: i64) {
                 st.show_library = true;
                 st.show_playlists = false;
                 st.selected.clear();
-                st.selection_anchor = None;
-                st.selection_focus = None;
             }
             render_list(ui, state);
         }
@@ -2493,8 +2694,6 @@ fn paste_clipboard_into_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
 fn clear_track_selection(state: &Rc<RefCell<State>>) {
     let mut st = state.borrow_mut();
     st.selected.clear();
-    st.selection_anchor = None;
-    st.selection_focus = None;
 }
 
 fn remove_library_tracks(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_ids: Vec<i64>) {
@@ -2565,13 +2764,13 @@ fn remove_queue_entries(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, entry_ids: Vec<
 fn show_track_context_menu(
     ui: &Rc<Ui>,
     state: &Rc<RefCell<State>>,
-    row: &gtk::ListBoxRow,
+    parent: &impl IsA<gtk::Widget>,
     x: f64,
     y: f64,
     track_id: i64,
 ) {
     let view = row_view(&state.borrow());
-    let ids = context_track_ids(ui, state, track_id);
+    let ids = context_track_ids(state, track_id);
     if ids.is_empty() {
         return;
     }
@@ -2770,7 +2969,7 @@ fn show_track_context_menu(
         ));
     }
     groups.push(manage);
-    show_context_menu(row, x, y, groups);
+    show_context_menu(parent, x, y, groups);
 }
 
 fn show_playlist_row_menu(
@@ -3035,8 +3234,6 @@ fn open_tag_editor_for_ids(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, ids: Vec<i64
                 {
                     let mut st = s.borrow_mut();
                     st.selected.clear();
-                    st.selection_anchor = None;
-                    st.selection_focus = None;
                     st.art_id = None;
                 }
                 d.close();
@@ -3093,8 +3290,11 @@ fn format_time(ms: i64) -> String {
 
 #[cfg(test)]
 mod theme_overlay_tests {
-    use super::{bundled_theme, find_theme_directory_overlay_in, square_cover_pixbuf};
+    use super::{
+        bundled_theme, find_theme_directory_overlay_in, square_cover_pixbuf, track_sort_album,
+    };
     use gtk4::gdk_pixbuf;
+    use sirius_audio_protocol::methods::Track;
     use std::path::PathBuf;
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -3140,6 +3340,47 @@ mod theme_overlay_tests {
         assert_eq!((square.width(), square.height()), (200, 200));
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn sort_track(
+        id: i64,
+        title: &str,
+        album: &str,
+        disc_no: i64,
+        track_no: i64,
+    ) -> Track {
+        Track {
+            id,
+            path: format!("/music/{id}.flac"),
+            title: Some(title.to_string()),
+            artist: Some("Artist".to_string()),
+            album: Some(album.to_string()),
+            album_artist: None,
+            track_no: Some(track_no),
+            disc_no: Some(disc_no),
+            year: Some(2024),
+            genre: Some("Rock".to_string()),
+            duration_ms: 1000,
+            format: "flac".to_string(),
+            sample_rate: 44_100,
+            channels: 2,
+            bitrate: 0,
+            missing: false,
+            art_id: None,
+        }
+    }
+
+    #[test]
+    fn album_sort_groups_by_disc_and_track_number() {
+        let mut tracks = vec![
+            sort_track(1, "Zed", "Zeta", 1, 1),
+            sort_track(2, "Second", "Alpha", 1, 2),
+            sort_track(3, "First", "Alpha", 1, 1),
+            sort_track(4, "Disc two", "Alpha", 2, 1),
+        ];
+        tracks.sort_by(|a, b| track_sort_album(a, b));
+        let ids: Vec<i64> = tracks.iter().map(|track| track.id).collect();
+        assert_eq!(ids, vec![3, 2, 4, 1]);
     }
 
     #[test]
