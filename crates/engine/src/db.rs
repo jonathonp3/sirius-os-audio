@@ -2,7 +2,7 @@ use rusqlite::{Connection, Result};
 use std::path::Path;
 
 /// Current schema version
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Open and migrate a database
 pub fn open_and_migrate(path: &Path) -> Result<Connection> {
@@ -51,6 +51,16 @@ fn migrate(conn: &Connection) -> Result<()> {
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             rusqlite::params![1, unix_timestamp()],
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 2 {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(include_str!("../migrations/002_track_likes.sql"))?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            rusqlite::params![2, unix_timestamp()],
         )?;
         tx.commit()?;
     }

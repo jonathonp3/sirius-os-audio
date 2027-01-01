@@ -16,8 +16,8 @@ use sirius_audio_protocol::error_codes::*;
 use sirius_audio_protocol::library::{
     AddRootParams, AddRootResult, AlbumsParams, AlbumsResult, ArtParams, ArtResult, ArtistsParams,
     ArtistsResult, CleanupParams, CleanupResult, DeleteTracksParams, DeleteTracksResult,
-    DuplicatesResult, LibraryRoot, LibraryRootsResult, RemoveRootParams, TrackParams, TrackResult,
-    UpdateTagsParams, UpdateTagsResult,
+    DuplicatesResult, LibraryRoot, LibraryRootsResult, LikedParams, LikedResult, RemoveRootParams,
+    SetLikedParams, TrackParams, TrackResult, UpdateTagsParams, UpdateTagsResult,
 };
 use sirius_audio_protocol::methods::{ScanParams, ScanResult, SearchParams, SearchResult};
 use sirius_audio_protocol::player::{
@@ -600,6 +600,17 @@ fn dispatch(
             serde_json::to_value(TrackResult {
                 track: track.to_track(),
             })
+        }
+        "library.liked" => {
+            let _: LikedParams = decode(params)?;
+            let track_ids = library::liked_ids(&conn).map_err(internal)?;
+            serde_json::to_value(LikedResult { track_ids })
+        }
+        "library.set_liked" => {
+            let params: SetLikedParams = decode(params)?;
+            let track_ids =
+                library::set_liked(&conn, &params.track_ids, params.liked).map_err(internal)?;
+            serde_json::to_value(LikedResult { track_ids })
         }
         "library.albums" => {
             let params: AlbumsParams = decode(params)?;

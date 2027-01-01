@@ -14,8 +14,8 @@ use adw::prelude::*;
 use sirius_audio_client::Client;
 use sirius_audio_protocol::library::{
     AddRootParams, ArtParams, ArtResult, CleanupParams, CleanupResult, Cover,
-    DeleteTracksParams, DeleteTracksResult, DuplicatesResult, LibraryRootsResult, TagFields,
-    UpdateTagsParams, UpdateTagsResult,
+    DeleteTracksParams, DeleteTracksResult, DuplicatesResult, LibraryRootsResult, LikedParams,
+    LikedResult, SetLikedParams, TagFields, UpdateTagsParams, UpdateTagsResult,
 };
 use sirius_audio_protocol::methods::{ScanParams, SearchParams, SearchResult, Track};
 use sirius_audio_protocol::player::{
@@ -30,15 +30,26 @@ use sirius_audio_protocol::playlist::{
     PlaylistReorderParams, PlaylistSummary,
 };
 use sirius_audio_protocol::queue::{
-    QueueAddParams, QueueClearParams, QueueGetResult, QueueItem, QueueSetShuffleParams,
+    QueueAddParams, QueueClearParams, QueueGetResult, QueueItem, QueueReorderParams,
+    QueueReorderResult, QueueSetShuffleParams,
 };
 use sirius_audio_protocol::visualizer::{VisualizerSubscribeParams, VisualizerSubscribeResult};
 use sirius_audio_protocol::{EmptyParams, Event};
 
 mod browse;
-use browse::{filter_and_sort, range_ids, selected_visible, SearchField, SortKey};
+use browse::{
+    compare_tracks, filter_and_sort, range_ids, selected_visible, SearchField, SortKey,
+};
 
 const WINDOW_PERCENTAGES: [u32; 5] = [80, 90, 100, 110, 120];
+const TABLE_ART_WIDTH: i32 = 40;
+const TABLE_CHECKBOX_WIDTH: i32 = 24;
+const TABLE_GENRE_CHARS: i32 = 15;
+const TABLE_ARTIST_CHARS: i32 = 20;
+const TABLE_ALBUM_CHARS: i32 = 24;
+const TABLE_YEAR_CHARS: i32 = 8;
+const TABLE_TIME_CHARS: i32 = 8;
+const TABLE_LIKE_WIDTH: i32 = 28;
 
 type MenuAction = (String, bool, Box<dyn Fn()>);
 
@@ -305,6 +316,10 @@ struct State {
     search_field: SearchField,
     sort: SortKey,
     sort_ascending: bool,
+    playlist_sort: Option<(SortKey, bool)>,
+    queue_sort: Option<(SortKey, bool)>,
+    liked: HashSet<i64>,
+    liked_only: bool,
     seeking: bool,
     seek_grace: u8,
     art_id: Option<String>,
@@ -324,21 +339,22 @@ struct Ui {
     new_playlist_entry: gtk::Entry,
     search_entry: gtk::SearchEntry,
     field_drop: gtk::DropDown,
-    sort_drop: gtk::DropDown,
-    sort_dir: gtk::Button,
     result_label: gtk::Label,
     selection_label: gtk::Label,
     playlist_drop: gtk::DropDown,
     add_selected: gtk::Button,
     library_list: gtk::ListBox,
     library_rows: RefCell<Vec<(gtk::ListBoxRow, i64)>>,
+    library_table_header: gtk::Box,
     playlist_title: gtk::Label,
     playlist_count: gtk::Label,
     playlist_entries_list: gtk::ListBox,
     playlist_rows: RefCell<Vec<(gtk::ListBoxRow, i64)>>,
+    playlist_table_header: gtk::Box,
     suppress_checks: RefCell<bool>,
     queue_list: gtk::ListBox,
     queue_count: gtk::Label,
+    queue_table_header: gtk::Box,
     art: gtk::Picture,
     title: gtk::Label,
     artist: gtk::Label,
@@ -389,6 +405,7 @@ fn build_ui(app: &adw::Application) {
         }
     };
     let library = load_library(&client).unwrap_or_default();
+    let liked = load_liked(&client).unwrap_or_default();
     let mut initial = State {
         client: client.clone(),
         library,
@@ -419,6 +436,10 @@ fn build_ui(app: &adw::Application) {
         search_field: SearchField::All,
         sort: SortKey::Album,
         sort_ascending: true,
+        playlist_sort: None,
+        queue_sort: None,
+        liked,
+        liked_only: false,
         seeking: false,
         seek_grace: 0,
         art_id: None,
@@ -579,15 +600,9 @@ fn build_ui(app: &adw::Application) {
     search_entry.set_hexpand(true);
     let field_drop = gtk::DropDown::from_strings(&SearchField::LABELS);
     field_drop.set_tooltip_text(Some("Search field"));
-    let sort_drop = gtk::DropDown::from_strings(&SortKey::LABELS);
-    sort_drop.set_tooltip_text(Some("Sort search results by"));
-    let sort_dir = gtk::Button::from_icon_name("view-sort-ascending-symbolic");
-    sort_dir.set_tooltip_text(Some("Sort direction"));
     let search_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     search_row.append(&search_entry);
     search_row.append(&field_drop);
-    search_row.append(&sort_drop);
-    search_row.append(&sort_dir);
     library_page.append(&search_row);
 
     let result_label = gtk::Label::new(None);
@@ -597,12 +612,14 @@ fn build_ui(app: &adw::Application) {
     selection_label.set_xalign(0.0);
     selection_label.set_hexpand(true);
     selection_label.add_css_class("dim");
+    let play_all = icon_button("media-playback-start-symbolic", "Play all visible tracks");
     let select_all = icon_button("edit-select-all-symbolic", "Select visible tracks");
     let clear_selection = icon_button("edit-clear-all-symbolic", "Clear selection");
     let edit_tags = icon_button("document-edit-symbolic", "Edit tags");
     let selection_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     selection_row.append(&result_label);
     selection_row.append(&selection_label);
+    selection_row.append(&play_all);
     selection_row.append(&select_all);
     selection_row.append(&clear_selection);
     selection_row.append(&edit_tags);
@@ -621,7 +638,9 @@ fn build_ui(app: &adw::Application) {
     add_row.append(&add_selected);
     library_page.append(&add_row);
 
-    library_page.append(&library_header_row());
+    let library_table_header = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    library_table_header.add_css_class("column-header");
+    library_page.append(&library_table_header);
     let library_list = gtk::ListBox::new();
     library_list.set_selection_mode(gtk::SelectionMode::None);
     library_list.set_focusable(true);
@@ -658,6 +677,9 @@ fn build_ui(app: &adw::Application) {
     playlist_page.append(&playlist_title);
     playlist_page.append(&playlist_count);
     playlist_page.append(&playlist_actions);
+    let playlist_table_header = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    playlist_table_header.add_css_class("column-header");
+    playlist_page.append(&playlist_table_header);
     let playlist_entries_list = gtk::ListBox::new();
     playlist_entries_list.set_selection_mode(gtk::SelectionMode::None);
     playlist_entries_list.add_css_class("track-list");
@@ -682,6 +704,9 @@ fn build_ui(app: &adw::Application) {
     queue_header.append(&queue_count);
     queue_header.append(&clear_queue);
     queue_page.append(&queue_header);
+    let queue_table_header = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    queue_table_header.add_css_class("column-header");
+    queue_page.append(&queue_table_header);
     let queue_list = gtk::ListBox::new();
     queue_list.set_selection_mode(gtk::SelectionMode::None);
     queue_list.add_css_class("track-list");
@@ -788,21 +813,22 @@ fn build_ui(app: &adw::Application) {
         new_playlist_entry,
         search_entry,
         field_drop,
-        sort_drop,
-        sort_dir,
         result_label,
         selection_label,
         playlist_drop,
         add_selected,
         library_list,
         library_rows: RefCell::new(Vec::new()),
+        library_table_header,
         playlist_rows: RefCell::new(Vec::new()),
+        playlist_table_header,
         suppress_checks: RefCell::new(false),
         playlist_title,
         playlist_count,
         playlist_entries_list,
         queue_list,
         queue_count,
+        queue_table_header,
         art,
         title,
         artist,
@@ -819,7 +845,14 @@ fn build_ui(app: &adw::Application) {
     });
 
     wire_navigation(&ui, &state);
-    wire_library(&ui, &state, &select_all, &clear_selection, &edit_tags);
+    wire_library(
+        &ui,
+        &state,
+        &play_all,
+        &select_all,
+        &clear_selection,
+        &edit_tags,
+    );
     wire_checkbox_toggle(&ui, &state);
     wire_playlists(
         &ui,
@@ -895,14 +928,20 @@ fn install_css() {
     .nav-button.active { background-color: alpha(@accent_bg_color, 0.24); }
     .playlist-list, .track-list { background: transparent; }
     .playlist-row { padding: 6px 8px; border-radius: 7px; }
+    .playlist-button { padding: 0; background: transparent; }
     .playlist-row:hover, .track-row:hover { background-color: alpha(@accent_bg_color, 0.08); }
     .playlist-row.selected, .track-row.selected { background-color: alpha(@accent_bg_color, 0.25); }
     .track-row { padding: 7px 10px; border-radius: 8px; }
-    .column-header { padding: 0 10px 4px 10px; color: alpha(@window_fg_color, 0.55); font-size: 11px; font-weight: 700; }
-    .row-title { font-weight: 600; font-size: 14px; color: @window_fg_color; }
-    .row-artist { font-size: 12px; color: alpha(@window_fg_color, 0.7); }
-    .row-meta { font-size: 12px; color: alpha(@window_fg_color, 0.7); }
-    .row-time { font-size: 11px; color: alpha(@window_fg_color, 0.55); font-feature-settings: "tnum"; }
+    .column-header { padding: 0 10px 4px 10px; color: alpha(@window_fg_color, 0.75); font-size: 11pt; font-weight: 600; }
+    .column-header-button { background: transparent; border: none; box-shadow: none; padding: 0; min-height: 24px; }
+    .column-header-button:hover { background-color: alpha(@accent_bg_color, 0.08); border-radius: 4px; }
+    .column-header-label { font-size: 11pt; font-weight: 600; color: alpha(@window_fg_color, 0.75); }
+    .column-header-button.sort-active .column-header-label { color: @accent_color; }
+    .row-title { font-weight: 400; font-size: 11pt; color: @window_fg_color; }
+    .row-meta { font-size: 11pt; color: @window_fg_color; }
+    .row-time { font-size: 11pt; color: @window_fg_color; font-feature-settings: "tnum"; }
+    .like-button { min-width: 24px; min-height: 24px; padding: 0; color: alpha(@window_fg_color, 0.45); }
+    .like-button.liked { color: @accent_color; }
     .album-art { border-radius: 9px; background-color: @card_bg_color; }
     .row-art { border-radius: 5px; background-color: @card_bg_color; }
     .visualizer { background-color: @card_bg_color; color: @accent_bg_color; border-radius: 8px; }
@@ -1099,14 +1138,37 @@ fn load_library(client: &Client) -> Result<Vec<Track>, String> {
     Ok(tracks)
 }
 
+fn load_liked(client: &Client) -> Result<HashSet<i64>, String> {
+    let result = client
+        .call::<LikedResult>("library.liked", &LikedParams {})
+        .map_err(|error| error.to_string())?;
+    Ok(result.track_ids.into_iter().collect())
+}
+
 fn recompute_visible(state: &mut State) {
-    state.visible = filter_and_sort(
-        &state.library,
-        &state.search,
-        state.search_field,
-        state.sort,
-        state.sort_ascending,
-    );
+    state.visible = if state.liked_only {
+        let liked: Vec<Track> = state
+            .library
+            .iter()
+            .filter(|track| state.liked.contains(&track.id))
+            .cloned()
+            .collect();
+        filter_and_sort(
+            &liked,
+            &state.search,
+            state.search_field,
+            state.sort,
+            state.sort_ascending,
+        )
+    } else {
+        filter_and_sort(
+            &state.library,
+            &state.search,
+            state.search_field,
+            state.sort,
+            state.sort_ascending,
+        )
+    };
     let visible: HashSet<i64> = state.visible.iter().map(|track| track.id).collect();
     state.selected.retain(|id| visible.contains(id));
     if state
@@ -1124,24 +1186,285 @@ fn recompute_visible(state: &mut State) {
     state.selection_order = state.visible.iter().map(|track| track.id).collect();
 }
 
-fn library_header_row() -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    row.add_css_class("column-header");
-    let art = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    art.set_size_request(40, -1);
-    row.append(&art);
-    let title = gtk::Label::new(Some("Title / Artist"));
-    title.set_hexpand(true);
-    title.set_xalign(0.0);
-    row.append(&title);
-    for (text, width) in [("Album", 20), ("Year", 6), ("Genre", 13), ("Time", 6)] {
-        let label = gtk::Label::new(Some(text));
-        label.set_xalign(0.0);
+fn table_spacer(width: i32) -> gtk::Box {
+    let spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    spacer.set_size_request(width, -1);
+    spacer
+}
+
+fn table_sort_label(key: SortKey) -> &'static str {
+    match key {
+        SortKey::Album => "Album",
+        SortKey::Artist => "Artist",
+        SortKey::Title => "Title",
+        SortKey::Year => "Year",
+        SortKey::Genre => "Genre",
+        SortKey::Duration => "Time",
+    }
+}
+
+fn view_sort_state(state: &State, view: View) -> Option<(SortKey, bool)> {
+    match view {
+        View::Library => Some((state.sort, state.sort_ascending)),
+        View::Playlist => state.playlist_sort,
+        View::Queue => state.queue_sort,
+    }
+}
+
+fn next_sort_state(current: Option<(SortKey, bool)>, key: SortKey) -> (SortKey, bool) {
+    match current {
+        Some((current_key, ascending)) if current_key == key => (key, !ascending),
+        _ => (key, true),
+    }
+}
+
+fn playlist_matches_sort(entries: &[PlaylistEntry], sort: Option<(SortKey, bool)>) -> bool {
+    let Some((key, ascending)) = sort else {
+        return true;
+    };
+    let mut sorted = entries.to_vec();
+    sorted.sort_by(|left, right| {
+        let order = compare_tracks(&left.track, &right.track, key);
+        if ascending {
+            order
+        } else {
+            order.reverse()
+        }
+    });
+    sorted
+        .iter()
+        .zip(entries)
+        .all(|(left, right)| left.entry_id == right.entry_id)
+}
+
+fn queue_matches_sort(items: &[QueueItem], sort: Option<(SortKey, bool)>) -> bool {
+    let Some((key, ascending)) = sort else {
+        return true;
+    };
+    let mut sorted = items.to_vec();
+    sorted.sort_by(|left, right| {
+        let order = compare_tracks(&left.track, &right.track, key);
+        if ascending {
+            order
+        } else {
+            order.reverse()
+        }
+    });
+    sorted
+        .iter()
+        .zip(items)
+        .all(|(left, right)| left.entry_id == right.entry_id)
+}
+
+fn render_table_headers(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
+    let show_checkboxes = state.borrow().show_checkboxes;
+    populate_table_header(
+        &ui.library_table_header,
+        ui,
+        state,
+        View::Library,
+        show_checkboxes,
+    );
+    populate_table_header(
+        &ui.playlist_table_header,
+        ui,
+        state,
+        View::Playlist,
+        show_checkboxes,
+    );
+    populate_table_header(
+        &ui.queue_table_header,
+        ui,
+        state,
+        View::Queue,
+        false,
+    );
+}
+
+fn populate_table_header(
+    header: &gtk::Box,
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    view: View,
+    show_checkboxes: bool,
+) {
+    while let Some(child) = header.first_child() {
+        header.remove(&child);
+    }
+    if show_checkboxes && view != View::Queue {
+        header.append(&table_spacer(TABLE_CHECKBOX_WIDTH));
+    }
+    header.append(&table_spacer(TABLE_ART_WIDTH));
+    let sort = view_sort_state(&state.borrow(), view);
+    header.append(&table_header_button(
+        ui,
+        state,
+        view,
+        SortKey::Title,
+        "Title",
+        0,
+        true,
+        sort,
+    ));
+    for (key, label, width) in [
+        (SortKey::Genre, "Genre", TABLE_GENRE_CHARS),
+        (SortKey::Artist, "Artist", TABLE_ARTIST_CHARS),
+        (SortKey::Album, "Album", TABLE_ALBUM_CHARS),
+        (SortKey::Year, "Year", TABLE_YEAR_CHARS),
+        (SortKey::Duration, "Time", TABLE_TIME_CHARS),
+    ] {
+        header.append(&table_header_button(
+            ui,
+            state,
+            view,
+            key,
+            label,
+            width,
+            false,
+            sort,
+        ));
+    }
+    let like = gtk::Image::from_icon_name("starred-symbolic");
+    like.set_size_request(TABLE_LIKE_WIDTH, -1);
+    like.set_tooltip_text(Some("Liked Songs"));
+    header.append(&like);
+}
+
+fn table_header_button(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    view: View,
+    key: SortKey,
+    text: &str,
+    width: i32,
+    expand: bool,
+    sort: Option<(SortKey, bool)>,
+) -> gtk::Button {
+    let label_text = match sort {
+        Some((active, ascending)) if active == key => {
+            format!("{text} {}", if ascending { "▲" } else { "▼" })
+        }
+        _ => text.to_string(),
+    };
+    let label = gtk::Label::new(Some(&label_text));
+    label.add_css_class("column-header-label");
+    label.set_xalign(0.0);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    if expand {
+        label.set_hexpand(true);
+    } else {
         label.set_width_chars(width);
         label.set_max_width_chars(width);
-        row.append(&label);
     }
-    row
+    let button = gtk::Button::new();
+    button.add_css_class("column-header-button");
+    if sort.is_some_and(|(active, _)| active == key) {
+        button.add_css_class("sort-active");
+    }
+    button.set_child(Some(&label));
+    button.set_hexpand(expand);
+    button.set_halign(if expand {
+        gtk::Align::Fill
+    } else {
+        gtk::Align::Start
+    });
+    button.set_tooltip_text(Some(&format!("Sort by {}", table_sort_label(key))));
+    let u = ui.clone();
+    let s = state.clone();
+    button.connect_clicked(move |_| activate_table_sort(&u, &s, view, key));
+    button
+}
+
+fn activate_table_sort(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, view: View, key: SortKey) {
+    match view {
+        View::Library => {
+            {
+                let mut st = state.borrow_mut();
+                let (_, ascending) =
+                    next_sort_state(Some((st.sort, st.sort_ascending)), key);
+                st.sort = key;
+                st.sort_ascending = ascending;
+                recompute_visible(&mut st);
+            }
+            render_library(ui, state);
+        }
+        View::Playlist => sort_playlist_view(ui, state, key),
+        View::Queue => sort_queue_view(ui, state, key),
+    }
+}
+
+fn sort_playlist_view(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, key: SortKey) {
+    let (playlist_id, entry_ids) = {
+        let mut st = state.borrow_mut();
+        let Some(playlist_id) = st.selected_playlist else {
+            set_status(ui, "Select a playlist first");
+            return;
+        };
+        let (_, ascending) = next_sort_state(st.playlist_sort, key);
+        st.playlist_sort = Some((key, ascending));
+        st.playlist_entries.sort_by(|left, right| {
+            let order = compare_tracks(&left.track, &right.track, key);
+            if ascending {
+                order
+            } else {
+                order.reverse()
+            }
+        });
+        let entry_ids: Vec<i64> = st
+            .playlist_entries
+            .iter()
+            .map(|entry| entry.entry_id)
+            .collect();
+        (playlist_id, entry_ids)
+    };
+    if !entry_ids.is_empty() {
+        let client = state.borrow().client.clone();
+        if client
+            .call::<serde_json::Value>(
+                "playlist.reorder",
+                &PlaylistReorderParams {
+                    id: playlist_id,
+                    entry_ids,
+                },
+            )
+            .is_err()
+        {
+            state.borrow_mut().playlist_sort = None;
+            set_status(ui, "Could not sort playlist");
+        }
+    }
+    refresh_playlist_page(ui, state);
+}
+
+fn sort_queue_view(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, key: SortKey) {
+    let entry_ids: Vec<i64> = {
+        let mut st = state.borrow_mut();
+        let (_, ascending) = next_sort_state(st.queue_sort, key);
+        st.queue_sort = Some((key, ascending));
+        st.queue.sort_by(|left, right| {
+            let order = compare_tracks(&left.track, &right.track, key);
+            if ascending {
+                order
+            } else {
+                order.reverse()
+            }
+        });
+        st.queue.iter().map(|item| item.entry_id).collect()
+    };
+    if !entry_ids.is_empty() {
+        let client = state.borrow().client.clone();
+        match client.call::<QueueReorderResult>(
+            "queue.reorder",
+            &QueueReorderParams { entry_ids },
+        ) {
+            Ok(result) => state.borrow_mut().queue = result.items,
+            Err(_) => {
+                state.borrow_mut().queue_sort = None;
+                set_status(ui, "Could not sort queue");
+            }
+        }
+    }
+    refresh_queue(ui, state);
 }
 
 fn meta_label(text: &str, width: i32) -> gtk::Label {
@@ -1152,6 +1475,76 @@ fn meta_label(text: &str, width: i32) -> gtk::Label {
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
     label.add_css_class("row-meta");
     label
+}
+
+fn like_button(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, track_id: i64) -> gtk::Button {
+    let liked = state.borrow().liked.contains(&track_id);
+    let button = gtk::Button::from_icon_name(if liked {
+        "starred-symbolic"
+    } else {
+        "non-starred-symbolic"
+    });
+    button.add_css_class("flat");
+    button.add_css_class("like-button");
+    if liked {
+        button.add_css_class("liked");
+    }
+    button.set_size_request(TABLE_LIKE_WIDTH, -1);
+    button.set_valign(gtk::Align::Center);
+    button.set_tooltip_text(Some(if liked {
+        "Remove from Liked Songs"
+    } else {
+        "Add to Liked Songs"
+    }));
+    let u = ui.clone();
+    let s = state.clone();
+    button.connect_clicked(move |_| {
+        let liked = !s.borrow().liked.contains(&track_id);
+        toggle_liked(&u, &s, track_id, liked);
+    });
+    button
+}
+
+fn toggle_liked(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    track_id: i64,
+    liked: bool,
+) {
+    let client = state.borrow().client.clone();
+    match client.call::<LikedResult>(
+        "library.set_liked",
+        &SetLikedParams {
+            track_ids: vec![track_id],
+            liked,
+        },
+    ) {
+        Ok(result) => {
+            {
+                let mut st = state.borrow_mut();
+                st.liked = result.track_ids.into_iter().collect();
+                if st.liked_only {
+                    recompute_visible(&mut st);
+                }
+            }
+            let view = state.borrow().view;
+            match view {
+                View::Library => render_library(ui, state),
+                View::Playlist => refresh_playlist_page(ui, state),
+                View::Queue => refresh_queue(ui, state),
+            }
+            refresh_sidebar_playlists(ui, state);
+            set_status(
+                ui,
+                if liked {
+                    "Added to Liked Songs"
+                } else {
+                    "Removed from Liked Songs"
+                },
+            );
+        }
+        Err(error) => set_status(ui, &format!("Could not update Liked Songs: {error}")),
+    }
 }
 
 fn art_picture(art: Option<&std::path::Path>) -> gtk::Picture {
@@ -1166,41 +1559,55 @@ fn art_picture(art: Option<&std::path::Path>) -> gtk::Picture {
     picture
 }
 
-fn track_row(track: &Track, art: Option<&std::path::Path>) -> gtk::ListBoxRow {
-    let row = gtk::ListBoxRow::new();
-    row.add_css_class("track-row");
-    let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+fn append_track_columns(
+    line: &gtk::Box,
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    track: &Track,
+    art: Option<&std::path::Path>,
+) {
     line.append(&art_picture(art));
-    let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
-    text.set_hexpand(true);
     let title = gtk::Label::new(Some(track.title.as_deref().unwrap_or("Untitled")));
     title.set_xalign(0.0);
+    title.set_hexpand(true);
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     title.add_css_class("row-title");
-    let artist = gtk::Label::new(Some(
-        track.artist.as_deref().unwrap_or("Unknown artist"),
+    line.append(&title);
+    line.append(&meta_label(
+        track.genre.as_deref().unwrap_or("—"),
+        TABLE_GENRE_CHARS,
     ));
-    artist.set_xalign(0.0);
-    artist.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    artist.add_css_class("row-artist");
-    text.append(&title);
-    text.append(&artist);
-    line.append(&text);
+    line.append(&meta_label(
+        track.artist.as_deref().unwrap_or("Unknown artist"),
+        TABLE_ARTIST_CHARS,
+    ));
     line.append(&meta_label(
         track.album.as_deref().unwrap_or("Unknown album"),
-        20,
+        TABLE_ALBUM_CHARS,
     ));
     line.append(&meta_label(
         &track
             .year
             .map(|year| year.to_string())
             .unwrap_or_else(|| "—".into()),
-        6,
+        TABLE_YEAR_CHARS,
     ));
-    line.append(&meta_label(track.genre.as_deref().unwrap_or("—"), 13));
-    let time = meta_label(&format_time(track.duration_ms), 6);
+    let time = meta_label(&format_time(track.duration_ms), TABLE_TIME_CHARS);
     time.add_css_class("row-time");
     line.append(&time);
+    line.append(&like_button(ui, state, track.id));
+}
+
+fn track_row(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<State>>,
+    track: &Track,
+    art: Option<&std::path::Path>,
+) -> gtk::ListBoxRow {
+    let row = gtk::ListBoxRow::new();
+    row.add_css_class("track-row");
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    append_track_columns(&line, ui, state, track, art);
     row.set_child(Some(&line));
     row
 }
@@ -1211,7 +1618,11 @@ fn render_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let tracks = state.borrow().visible.clone();
     if tracks.is_empty() {
         let row = gtk::ListBoxRow::new();
-        let label = gtk::Label::new(Some("No tracks match the current search"));
+        let label = gtk::Label::new(Some(if state.borrow().liked_only {
+            "No liked songs yet — click a star in the Library to add one"
+        } else {
+            "No tracks match the current search"
+        }));
         label.add_css_class("dim");
         label.set_margin_top(18);
         label.set_margin_bottom(18);
@@ -1220,11 +1631,12 @@ fn render_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     }
     for track in tracks {
         let art = track_art(state, &track);
-        let row = track_row(&track, art.as_deref());
+        let row = track_row(ui, state, &track, art.as_deref());
         let track_id = track.id;
         if state.borrow().show_checkboxes {
             let checkbox = gtk::CheckButton::new();
             checkbox.set_tooltip_text(Some("Select track"));
+            checkbox.set_size_request(TABLE_CHECKBOX_WIDTH, -1);
             prepend_row_checkbox(&row, &checkbox);
             let check_state = state.clone();
             let check_ui = ui.clone();
@@ -1311,12 +1723,22 @@ fn render_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     }
     let order: Vec<i64> = state.borrow().visible.iter().map(|track| track.id).collect();
     state.borrow_mut().selection_order = order;
-    ui.result_label.set_text(&format!(
-        "{} of {} tracks",
-        state.borrow().visible.len(),
-        state.borrow().library.len()
-    ));
+    ui.result_label
+        .set_text(&if state.borrow().liked_only {
+            format!(
+                "{} of {} liked tracks",
+                state.borrow().visible.len(),
+                state.borrow().liked.len()
+            )
+        } else {
+            format!(
+                "{} of {} tracks",
+                state.borrow().visible.len(),
+                state.borrow().library.len()
+            )
+        });
     update_selection_ui(ui, state);
+    render_table_headers(ui, state);
 }
 
 fn update_selection_ui(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
@@ -1368,11 +1790,14 @@ fn refresh_library(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let client = state.borrow().client.clone();
     match load_library(&client) {
         Ok(library) => {
+            let liked = load_liked(&client).unwrap_or_else(|_| state.borrow().liked.clone());
             let mut st = state.borrow_mut();
             st.library = library;
+            st.liked = liked;
             recompute_visible(&mut st);
             drop(st);
             render_library(ui, state);
+            refresh_sidebar_playlists(ui, state);
         }
         Err(error) => set_status(ui, &format!("Could not load library: {error}")),
     }
@@ -1383,6 +1808,38 @@ fn refresh_sidebar_playlists(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let playlists = state.borrow().playlists.clone();
     let selected = state.borrow().selected_playlist;
     let view = state.borrow().view;
+    let liked_only = state.borrow().liked_only;
+    let liked_count = state.borrow().liked.len();
+    let liked_row = gtk::ListBoxRow::new();
+    liked_row.add_css_class("playlist-row");
+    if view == View::Library && liked_only {
+        liked_row.add_css_class("selected");
+    }
+    let liked_content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let liked_icon = gtk::Image::from_icon_name("starred-symbolic");
+    liked_content.append(&liked_icon);
+    let liked_label = gtk::Label::new(Some(&format!("Liked Songs ({liked_count})")));
+    liked_label.set_xalign(0.0);
+    liked_content.append(&liked_label);
+    let liked_button = gtk::Button::new();
+    liked_button.add_css_class("flat");
+    liked_button.add_css_class("playlist-button");
+    liked_button.set_child(Some(&liked_content));
+    liked_row.set_child(Some(&liked_button));
+    let s = state.clone();
+    let u = ui.clone();
+    liked_button.connect_clicked(move |_| {
+        {
+            let mut st = s.borrow_mut();
+            st.liked_only = true;
+            st.selected_playlist = None;
+            st.playlist_sort = None;
+            recompute_visible(&mut st);
+        }
+        choose_view(&u, &s, View::Library);
+        render_library(&u, &s);
+    });
+    ui.sidebar_playlists.append(&liked_row);
     for playlist in playlists {
         let row = gtk::ListBoxRow::new();
         row.add_css_class("playlist-row");
@@ -1391,17 +1848,23 @@ fn refresh_sidebar_playlists(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
         }
         let label = gtk::Label::new(Some(&format!("{} ({})", playlist.name, playlist.count)));
         label.set_xalign(0.0);
-        row.set_child(Some(&label));
+        let button = gtk::Button::new();
+        button.add_css_class("flat");
+        button.add_css_class("playlist-button");
+        button.set_child(Some(&label));
+        row.set_child(Some(&button));
         let s = state.clone();
         let u = ui.clone();
         let id = playlist.id;
-        let click = gtk::GestureClick::new();
-        click.set_button(gdk::BUTTON_PRIMARY);
-        click.connect_released(move |_, _, _, _| {
-            s.borrow_mut().selected_playlist = Some(id);
+        button.connect_clicked(move |_| {
+            {
+                let mut st = s.borrow_mut();
+                st.liked_only = false;
+                st.selected_playlist = Some(id);
+                st.playlist_sort = None;
+            }
             choose_view(&u, &s, View::Playlist);
         });
-        row.add_controller(click);
         let secondary = gtk::GestureClick::new();
         secondary.set_button(gdk::BUTTON_SECONDARY);
         let s = state.clone();
@@ -1439,6 +1902,7 @@ fn refresh_playlists(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             .is_some_and(|id| !st.playlists.iter().any(|playlist| playlist.id == id))
         {
             st.selected_playlist = None;
+            st.playlist_sort = None;
         }
         let names: Vec<String> = st
             .playlists
@@ -1484,6 +1948,7 @@ fn refresh_playlist_page(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             st.playlist_selection_focus = None;
             st.playlist_selection_order.clear();
         }
+        render_table_headers(ui, state);
         return;
     };
     let client = state.borrow().client.clone();
@@ -1515,6 +1980,9 @@ fn refresh_playlist_page(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
                 }
                 st.playlist_selection_order = entry_ids;
             }
+            if !playlist_matches_sort(&playlist.entries, state.borrow().playlist_sort) {
+                state.borrow_mut().playlist_sort = None;
+            }
             ui.playlist_title.set_text(&playlist.name);
             ui.playlist_count
                 .set_text(&format!("{count} track{}", if count == 1 { "" } else { "s" }));
@@ -1528,6 +1996,7 @@ fn refresh_playlist_page(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
                     .push((row, entry.entry_id));
             }
             update_playlist_selection_ui(ui, state);
+            render_table_headers(ui, state);
         }
         Err(error) => set_status(ui, &format!("Could not load playlist: {error}")),
     }
@@ -1538,57 +2007,14 @@ fn playlist_row(
     state: &Rc<RefCell<State>>,
     entry: &PlaylistEntry,
 ) -> gtk::ListBoxRow {
-    let row = gtk::ListBoxRow::new();
-    row.add_css_class("track-row");
-    let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let art = track_art(state, &entry.track);
-    line.append(&art_picture(art.as_deref()));
-    let play = gtk::Button::from_icon_name("media-playback-start-symbolic");
-    play.add_css_class("transport");
-    let s = state.clone();
-    let u = ui.clone();
-    let track_id = entry.track.id;
-    play.connect_clicked(move |_| play_track(&u, &s, track_id));
-    line.append(&play);
-    let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
-    text.set_hexpand(true);
-    let title = gtk::Label::new(Some(
-        entry.track.title.as_deref().unwrap_or("Untitled"),
-    ));
-    title.set_xalign(0.0);
-    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    title.add_css_class("row-title");
-    let artist = gtk::Label::new(Some(
-        entry.track.artist.as_deref().unwrap_or("Unknown artist"),
-    ));
-    artist.set_xalign(0.0);
-    artist.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    artist.add_css_class("row-artist");
-    text.append(&title);
-    text.append(&artist);
-    line.append(&text);
-    line.append(&meta_label(
-        entry.track.album.as_deref().unwrap_or("Unknown album"),
-        20,
-    ));
-    line.append(&meta_label(
-        &entry
-            .track
-            .year
-            .map(|year| year.to_string())
-            .unwrap_or_else(|| "—".into()),
-        6,
-    ));
-    line.append(&meta_label(entry.track.genre.as_deref().unwrap_or("—"), 13));
-    let time = meta_label(&format_time(entry.track.duration_ms), 6);
-    time.add_css_class("row-time");
-    line.append(&time);
-    row.set_child(Some(&line));
+    let row = track_row(ui, state, &entry.track, art.as_deref());
     let entry_id = entry.entry_id;
     let track_id = entry.track.id;
     if state.borrow().show_checkboxes {
         let checkbox = gtk::CheckButton::new();
         checkbox.set_tooltip_text(Some("Select track"));
+        checkbox.set_size_request(TABLE_CHECKBOX_WIDTH, -1);
         prepend_row_checkbox(&row, &checkbox);
         let check_state = state.clone();
         let check_ui = ui.clone();
@@ -1683,10 +2109,13 @@ fn refresh_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     state.borrow_mut().shuffle = queue.shuffle;
     ui.shuffle_button.set_active(queue.shuffle);
     state.borrow_mut().queue = queue.items.clone();
+    if !queue_matches_sort(&queue.items, state.borrow().queue_sort) {
+        state.borrow_mut().queue_sort = None;
+    }
     clear_list(&ui.queue_list);
     for item in queue.items {
         let art = track_art(state, &item.track);
-        let row = track_row(&item.track, art.as_deref());
+        let row = track_row(ui, state, &item.track, art.as_deref());
         let s = state.clone();
         let u = ui.clone();
         let id = item.track.id;
@@ -1698,6 +2127,7 @@ fn refresh_queue(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     }
     ui.queue_count
         .set_text(&format!("{} tracks", state.borrow().queue.len()));
+    render_table_headers(ui, state);
 }
 
 fn refresh_player(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
@@ -2019,6 +2449,7 @@ fn reset_library_dialog(
                 st.selection_anchor = None;
                 st.selection_focus = None;
                 st.selected_playlist = None;
+                st.playlist_sort = None;
             }
             refresh_library(&u, &s);
             refresh_playlists(&u, &s);
@@ -2846,7 +3277,11 @@ fn delete_playlist_dialog(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
             )
             .is_ok()
         {
-            s.borrow_mut().selected_playlist = None;
+            {
+                let mut st = s.borrow_mut();
+                st.selected_playlist = None;
+                st.playlist_sort = None;
+            }
             choose_view(&u, &s, View::Library);
             refresh_playlists(&u, &s);
             set_status(&u, "Playlist deleted");
@@ -3509,7 +3944,7 @@ fn choose_view(ui: &Rc<Ui>, state: &Rc<RefCell<State>>, view: View) {
         View::Queue => "queue",
         View::Playlist => "playlist",
     });
-    if view == View::Library {
+    if view == View::Library && !state.borrow().liked_only {
         ui.nav_library.add_css_class("active");
     } else {
         ui.nav_library.remove_css_class("active");
@@ -3570,7 +4005,15 @@ fn wire_navigation(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
     let u = ui.clone();
     let s = state.clone();
     ui.nav_library
-        .connect_clicked(move |_| choose_view(&u, &s, View::Library));
+        .connect_clicked(move |_| {
+            {
+                let mut st = s.borrow_mut();
+                st.liked_only = false;
+                recompute_visible(&mut st);
+            }
+            choose_view(&u, &s, View::Library);
+            render_library(&u, &s);
+        });
     let u = ui.clone();
     let s = state.clone();
     ui.nav_queue.connect_clicked(move |_| {
@@ -3791,6 +4234,7 @@ fn attach_selection_keyboard(
 fn wire_library(
     ui: &Rc<Ui>,
     state: &Rc<RefCell<State>>,
+    play_all: &gtk::Button,
     select_all: &gtk::Button,
     clear_selection: &gtk::Button,
     edit_tags: &gtk::Button,
@@ -3817,24 +4261,13 @@ fn wire_library(
     });
     let u = ui.clone();
     let s = state.clone();
-    ui.sort_drop.connect_selected_notify(move |drop| {
-        {
-            let mut st = s.borrow_mut();
-            st.sort = SortKey::from_index(drop.selected());
-            recompute_visible(&mut st);
+    play_all.connect_clicked(move |_| {
+        let ids: Vec<i64> = s.borrow().visible.iter().map(|track| track.id).collect();
+        if ids.is_empty() {
+            set_status(&u, "No tracks to play");
+            return;
         }
-        render_library(&u, &s);
-    });
-    let u = ui.clone();
-    let s = state.clone();
-    ui.sort_dir.connect_clicked(move |_| {
-        {
-            let mut st = s.borrow_mut();
-            st.sort_ascending = !st.sort_ascending;
-            recompute_visible(&mut st);
-        }
-        ui_sort_button(&u, &s);
-        render_library(&u, &s);
+        play_tracks(&u, &s, ids);
     });
     let u = ui.clone();
     let s = state.clone();
@@ -3864,14 +4297,6 @@ fn wire_library(
     let s = state.clone();
     edit_tags.connect_clicked(move |_| open_tag_editor(&u, &s));
     attach_selection_keyboard(&ui.library_list, ui, state, View::Library);
-}
-
-fn ui_sort_button(ui: &Rc<Ui>, state: &Rc<RefCell<State>>) {
-    ui.sort_dir.set_icon_name(if state.borrow().sort_ascending {
-        "view-sort-ascending-symbolic"
-    } else {
-        "view-sort-descending-symbolic"
-    });
 }
 
 fn wire_playlists(

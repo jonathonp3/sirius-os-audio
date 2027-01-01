@@ -42,16 +42,26 @@ Rules:
 ## Track table
 
 - Rigel’s track list uses **Title, Genre, Artist, Album, Time** columns.
-- Every column header sorts when clicked; clicking again reverses the order.
+- Bellatrix uses the same table in Library, Playlist and Queue, with
+  **Title, Genre, Artist, Album, Year, Time**, the 40px artwork thumbnail and a
+  Like star.
+- Every metadata header sorts when clicked; clicking again reverses the order.
   Album sorting groups by album, then disc and track number.
-- Sorting **Up next** reorders the actual queue so playback follows the visible
-  rows. The library keeps its own sort state and does not reorder the queue
-  when you switch between the two views.
+- Sorting Rigel’s **Up next** reorders the actual queue so playback follows the
+  visible rows. The library keeps its own sort state and does not reorder the
+  queue when you switch between the two views. Sorting Bellatrix’s Playlist or
+  Queue table reorders that stored order; Library sorting only affects the
+  view.
+- Bellatrix’s pinned **Liked Songs** smart view uses the same table and filters
+  the library to persistently liked tracks.
 - Track cells use the GNOME system font at 11pt with normal weight, matching
   Rhythmbox’s readable list typography. Do not apply the larger now-playing
   title sizes or bold weights to table rows.
-- Title and Album expand to use the available full-screen width; Genre, Artist
-  and Time stay compact. All columns are resizable.
+- Rigel’s Title and Album expand to use the available full-screen width; Genre,
+  Artist and Time stay compact. All of Rigel’s columns are resizable.
+- Bellatrix’s Title expands to fill the available width. The compact metadata
+  columns use shared fixed widths so headers and rows stay aligned with the
+  artwork and optional checkbox columns.
 
 ## Responsive layout
 

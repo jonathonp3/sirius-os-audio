@@ -50,10 +50,25 @@ guessing. Unknown methods return `-32601`.
 | `library.track` | `{track_id}` | `{track:Track}` |
 | `library.art` | `{track_id?, album_id?, size?}` | `{mime, bytes_base64}` or `{path}` |
 | `library.update_tags` | `{track_ids, fields, cover?}` | `{updated:[id], failed:[{track_id,code,message}]}` |
+| `library.liked` | `{}` | `{track_ids:[id]}` |
+| `library.set_liked` | `{track_ids, liked}` | `{track_ids:[id]}` |
 
 `Track` includes `id, path, title, artist, album, album_artist, track_no,
 disc_no, duration_ms, format, sample_rate, channels, bitrate, missing, art_id`.
 Paths are absolute and canonical.
+
+### Likes
+
+`library.liked` returns every liked track ID. `library.set_liked` applies
+`liked: true` or `liked: false` to each ID in `track_ids`. Both methods return
+the full current set of liked track IDs afterwards, ordered by `track_id`.
+
+- Adding is idempotent: liking an already-liked track leaves its `liked_at`
+  unchanged. Removing a track that is not liked is a no-op.
+- IDs that do not exist are skipped rather than failing the request. Liking
+  never creates a row for a missing track.
+- Likes are stored per track and survive daemon restarts. Deleting a track
+  removes its like.
 
 ### Tag editing
 

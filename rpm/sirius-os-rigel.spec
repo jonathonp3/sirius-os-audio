@@ -102,6 +102,10 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc sirius-os-audio/README.md
 
 %changelog
+* Fri Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.55-1
+- Refresh the bundled shared audio engine with persistent per-track likes and
+  the schema v2 migration used by Bellatrix's Liked Songs.
+
 * Thu Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.54-1
 - Replace two-line track rows with a sortable Title, Genre, Artist, Album and
   Time table; album sorting groups by disc and track number.

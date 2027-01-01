@@ -217,20 +217,26 @@ metadata lookup, tag presets, lyrics editing, undo and audio-file backups in v1.
 ### Bellatrix (GTK4 library)
 
 - Left sidebar: Library, Queue, Playlists, Add folder, Rescan, Duplicates,
-  Settings and a compact spectrum visualizer.
-- Library table with title/artist, album, year, genre and duration columns.
+  Settings and a compact spectrum visualizer. A pinned Liked Songs smart view
+  sits with the playlists.
+- Library, Playlist and Queue tables have Title, Genre, Artist, Album, Year and
+  Time columns, a 40px album-art thumbnail and a Like star. Clicking a metadata
+  header sorts that view; clicking it again reverses the order. Library sorting
+  is view-only, while Playlist and Queue sorting reorders the stored order.
+  Rows use the GNOME system font at 11pt normal weight.
 - Search field selector: all fields, title, artist, album, year or genre.
-- Sort selector: album, artist, title, year, genre or duration, with a
-  direction toggle.
 - Selection follows only the visible sorted result set. Ctrl-click toggles
   rows; Shift-click and Shift-arrow select ranges; Select visible and Clear
   operate on the filtered set.
 - Add selected visible tracks to a playlist without changing the shared media
   database or its schema.
-- Queue view with clear; compact bottom player bar with 80px cover, previous,
-  play/pause, next, shuffle, seek and volume.
+- Play all visible tracks; persistent per-track Like toggles update the pinned
+  Liked Songs smart view and its sidebar count.
+- Queue view with clear and the shared sortable table; sorting the queue
+  reorders the stored queue. Compact bottom player bar with 80px cover,
+  previous, play/pause, next, shuffle, seek and volume.
 - Playlist editor: create, rename, delete, add selected tracks, play all,
-  reorder, remove and export M3U8.
+  sort from headers, reorder, remove and export M3U8.
 - Tag editor: multi-track text/number fields, mixed-value handling and front
   cover keep/replace/remove.
 - Duplicate detection window with per-row delete, keep-first cleanup and

@@ -227,4 +227,26 @@ mod tests {
         };
         assert_eq!(serde_json::to_value(event).unwrap()["bands"][1], 0.5);
     }
+
+    #[test]
+    fn liked_shapes() {
+        let _: LikedParams = serde_json::from_str("{}").unwrap();
+        let params = SetLikedParams {
+            track_ids: vec![3, 1],
+            liked: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&params).unwrap(),
+            serde_json::json!({"track_ids": [3, 1], "liked": true})
+        );
+        let result: SetLikedResult = serde_json::from_str(r#"{"track_ids":[1,3]}"#).unwrap();
+        assert_eq!(result.track_ids, vec![1, 3]);
+        let liked = LikedResult {
+            track_ids: vec![1, 3],
+        };
+        assert_eq!(
+            serde_json::to_value(liked).unwrap(),
+            serde_json::json!({"track_ids": [1, 3]})
+        );
+    }
 }

@@ -40,21 +40,6 @@ pub enum SortKey {
     Duration,
 }
 
-impl SortKey {
-    pub const LABELS: [&'static str; 6] = ["Album", "Artist", "Title", "Year", "Genre", "Duration"];
-
-    pub fn from_index(index: u32) -> Self {
-        match index {
-            1 => Self::Artist,
-            2 => Self::Title,
-            3 => Self::Year,
-            4 => Self::Genre,
-            5 => Self::Duration,
-            _ => Self::Album,
-        }
-    }
-}
-
 /// Filter and sort the library for the current search controls.
 pub fn filter_and_sort(
     library: &[Track],
@@ -70,7 +55,7 @@ pub fn filter_and_sort(
         .cloned()
         .collect();
     tracks.sort_by(|left, right| {
-        let order = compare(left, right, sort);
+        let order = compare_tracks(left, right, sort);
         if ascending {
             order
         } else {
@@ -113,7 +98,7 @@ fn matches(track: &Track, query: &str, field: SearchField) -> bool {
     }
 }
 
-fn compare(left: &Track, right: &Track, sort: SortKey) -> Ordering {
+pub fn compare_tracks(left: &Track, right: &Track, sort: SortKey) -> Ordering {
     match sort {
         SortKey::Album => text(left.album.as_deref(), right.album.as_deref())
             .then_with(|| left.disc_no.unwrap_or(0).cmp(&right.disc_no.unwrap_or(0)))

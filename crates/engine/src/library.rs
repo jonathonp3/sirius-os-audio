@@ -645,6 +645,42 @@ pub fn delete_tracks(
     Ok((removed as i64, failed))
 }
 
+/// All liked track IDs, ordered by track ID.
+pub fn liked_ids(conn: &Connection) -> Result<Vec<i64>> {
+    let mut statement = conn.prepare("SELECT track_id FROM track_likes ORDER BY track_id")?;
+    let ids = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ids)
+}
+
+/// Set the like state for the given tracks and return the full liked set.
+///
+/// Adding only inserts rows for tracks that exist; unknown IDs are skipped.
+/// Existing likes keep their original `liked_at`. Removing is a no-op for
+/// tracks that are not liked.
+pub fn set_liked(conn: &Connection, track_ids: &[i64], liked: bool) -> Result<Vec<i64>> {
+    let tx = conn.unchecked_transaction()?;
+    if liked {
+        let liked_at = now();
+        let mut statement = tx.prepare(
+            "INSERT OR IGNORE INTO track_likes (track_id, liked_at)
+             SELECT id, ?1 FROM tracks WHERE id = ?2",
+        )?;
+        for track_id in track_ids {
+            statement.execute(params![liked_at, track_id])?;
+        }
+    } else {
+        let mut statement = tx.prepare("DELETE FROM track_likes WHERE track_id = ?1")?;
+        for track_id in track_ids {
+            statement.execute(params![track_id])?;
+        }
+    }
+    let ids = liked_ids(&tx)?;
+    tx.commit()?;
+    Ok(ids)
+}
+
 pub fn duplicates(conn: &Connection) -> Result<Vec<Vec<TrackRow>>> {
     let mut statement = conn.prepare(
         "SELECT id,path,title,artist,album,album_artist,track_no,disc_no,year,genre,
@@ -844,6 +880,52 @@ mod tests {
         let artists = artists(&conn, "", 10, 0).unwrap();
         assert_eq!(artists.total, 2);
         assert_eq!(artists.artists[0].track_count, 2);
+    }
+
+    #[test]
+    fn likes_persist_across_reload_and_are_idempotent() {
+        let (dir, conn) = temp_db();
+        for id in [1, 2, 3] {
+            conn.execute(
+                "INSERT INTO tracks (id,path,title,missing,added_at,updated_at)
+                 VALUES (?1,?2,?3,0,1,1)",
+                params![id, format!("/m/{id}.flac"), format!("Track {id}")],
+            )
+            .unwrap();
+        }
+        assert!(liked_ids(&conn).unwrap().is_empty());
+
+        assert_eq!(set_liked(&conn, &[3, 1], true).unwrap(), vec![1, 3]);
+        assert_eq!(set_liked(&conn, &[1], true).unwrap(), vec![1, 3]);
+        assert_eq!(set_liked(&conn, &[1], false).unwrap(), vec![3]);
+        assert_eq!(set_liked(&conn, &[3, 3], true).unwrap(), vec![3]);
+
+        drop(conn);
+        let conn = open_and_migrate(&dir.path().join("library.db")).unwrap();
+        assert_eq!(liked_ids(&conn).unwrap(), vec![3]);
+    }
+
+    #[test]
+    fn set_liked_skips_unknown_tracks_and_cascades_on_delete() {
+        let (_dir, conn) = temp_db();
+        conn.execute(
+            "INSERT INTO tracks (id,path,title,missing,added_at,updated_at)
+             VALUES (1,'/m/one.flac','One',0,1,1)",
+            [],
+        )
+        .unwrap();
+
+        assert_eq!(set_liked(&conn, &[1, 999], true).unwrap(), vec![1]);
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM track_likes", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
+        assert_eq!(set_liked(&conn, &[999], true).unwrap(), vec![1]);
+        assert_eq!(set_liked(&conn, &[999], false).unwrap(), vec![1]);
+
+        let (removed, _) = delete_tracks(&conn, &[1], false).unwrap();
+        assert_eq!(removed, 1);
+        assert!(liked_ids(&conn).unwrap().is_empty());
     }
 
     #[test]

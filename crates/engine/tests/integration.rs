@@ -12,7 +12,7 @@ mod tests {
 
         // Check schema version
         let version = sirius_audio_engine::db::schema_version(&conn).unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version, 2);
 
         // Check that tables exist
         let table_count: i64 = conn
@@ -23,8 +23,10 @@ mod tests {
             )
             .unwrap();
 
-        // Should have at least: schema_migrations, library_roots, tracks, playlists, playlist_entries, queue_items, queue_state, settings, tag_edits
-        assert!(table_count >= 9);
+        // Should have: schema_migrations, library_roots, tracks, playlists,
+        // playlist_entries, queue_items, queue_state, settings, tag_edits,
+        // track_likes
+        assert_eq!(table_count, 10);
     }
 
     #[test]
@@ -44,6 +46,50 @@ mod tests {
         // Try to open again - should fail with schema_too_new
         let result = sirius_audio_engine::db::open_and_migrate(db_path);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_upgrade_from_v1_adds_track_likes() {
+        let temp_file = NamedTempFile::new().unwrap();
+        let db_path = temp_file.path();
+
+        {
+            let conn = rusqlite::Connection::open(db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations (
+                    version    INTEGER PRIMARY KEY,
+                    applied_at INTEGER NOT NULL
+                );",
+            )
+            .unwrap();
+            conn.execute_batch(include_str!("../migrations/001_initial.sql"))
+                .unwrap();
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (1, 1234567890)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO tracks (id,path,title,missing,added_at,updated_at)
+                 VALUES (1,'/m/one.flac','One',0,1,1)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let conn = sirius_audio_engine::db::open_and_migrate(db_path).unwrap();
+        assert_eq!(
+            sirius_audio_engine::db::schema_version(&conn).unwrap(),
+            2
+        );
+        let track_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(track_count, 1);
+        assert_eq!(
+            sirius_audio_engine::library::set_liked(&conn, &[1], true).unwrap(),
+            vec![1]
+        );
     }
 
     #[test]

@@ -120,6 +120,22 @@ pub struct DeleteTracksResult {
     pub failed: Vec<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LikedParams {}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LikedResult {
+    pub track_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetLikedParams {
+    pub track_ids: Vec<i64>,
+    pub liked: bool,
+}
+
+pub type SetLikedResult = LikedResult;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArtResult {
     #[serde(skip_serializing_if = "Option::is_none")]

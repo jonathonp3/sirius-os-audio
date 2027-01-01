@@ -102,6 +102,13 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc sirius-os-audio/README.md
 
 %changelog
+* Fri Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.2.22-1
+- Add smart Liked Songs with persistent star toggles and a pinned sidebar view.
+- Use the Rhythmbox-style sortable table with album art, Year and Like columns
+  in Library, Playlist and Queue; header sorting also reorders playlists and
+  the queue.
+- Use the GNOME system font at 11pt normal weight for track rows.
+
 * Thu Dec 31 2026 Jonathon P <jonathon@sirius-os> - 0.2.21-1
 - Add the initial COPR RPM for Bellatrix.
 - Build with vendored Cargo dependencies for offline COPR builds.

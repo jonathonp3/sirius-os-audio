@@ -98,6 +98,11 @@ CREATE TABLE tag_edits (
     error         TEXT
 );
 
+CREATE TABLE track_likes (
+    track_id  INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    liked_at  INTEGER NOT NULL
+);
+
 CREATE INDEX tracks_artist_idx ON tracks(artist COLLATE NOCASE);
 CREATE INDEX tracks_album_idx  ON tracks(album COLLATE NOCASE);
 CREATE INDEX tracks_title_idx  ON tracks(title COLLATE NOCASE);
@@ -122,6 +127,10 @@ CREATE INDEX tag_edits_track_idx ON tag_edits(track_id, edited_at);
   bytes are never modified in place.
 - `tag_edits` is an audit log, not an undo store. It records the requested fields
   and the previous values as JSON; it does not keep a copy of the audio.
+- `track_likes` holds one persistent like per track. `liked_at` is the Unix time
+  the like was first added. Liking is idempotent and keeps the original
+  `liked_at`; unknown track IDs are ignored. Deleting a track cascades to its
+  like. The set of liked IDs is ordered by `track_id`.
 
 ## Derived views
 
@@ -152,6 +161,8 @@ no copy of the external file in the database. Re-exporting overwrites only with
 - Never edit an applied migration. Add a new one.
 - The engine refuses to open a database newer than its supported schema and
   reports `schema_too_new` to clients.
+- Migration 002 (`002_track_likes.sql`) adds `track_likes`; migration 001 remains
+  the initial schema for both new and existing databases.
 - Back up `library.db` before a destructive migration; never delete user data
   without an explicit reset command.
 
